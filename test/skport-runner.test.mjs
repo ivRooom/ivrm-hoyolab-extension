@@ -50,6 +50,7 @@ function makeHarness(options = {}) {
       return { status: 200, body: { status: 0, data: { code: "CODE1" } } };
     }
     if (url.includes("generate_cred_by_code")) {
+      if (options.generateCred) return options.generateCred;
       return {
         status: 200,
         body: { code: 0, data: { cred: "CRED", token: "TOKEN1", userId: "9" } },
@@ -62,6 +63,7 @@ function makeHarness(options = {}) {
       return { status: 200, body: { code: 0, data: { token: "TOKEN2" } } };
     }
     if (url.includes("/api/v1/game/player/binding")) {
+      if (options.binding) return options.binding;
       return {
         status: 200,
         body: {
@@ -88,6 +90,7 @@ function makeHarness(options = {}) {
       };
     }
     if (url.includes("/web/v1/game/endfield/card")) {
+      if (options.cardThrows) throw options.cardThrows;
       if (options.card) return options.card;
       return {
         status: 200,
@@ -300,7 +303,69 @@ test("refreshSanity reports unavailable when the card has no stamina shape", asy
     card: { status: 200, body: { code: 0, data: { something: "else" } } },
   });
   const result = await runner.refreshSanity();
-  assert.deepEqual(result, { ok: false, reason: "unavailable" });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "unavailable");
+  // The detail names both routes and says the bodies carried no
+  // readable sanity shape, so the failure is diagnosable (#35).
+  assert.match(result.detail, /card\/detail: HTTP 200/);
+  assert.match(result.detail, /card: HTTP 200/);
+  assert.match(result.detail, /no sanity shape \(parse failed\)/);
+});
+
+test("refreshSanity propagates the auth failure detail (#35)", async () => {
+  const { runner } = makeHarness({
+    generateCred: {
+      status: 200,
+      body: { code: 10002, message: "bad code" },
+    },
+  });
+  const result = await runner.refreshSanity();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "failed");
+  assert.equal(result.detail, "code 10002: bad code");
+  // No credential material ever rides along in the detail.
+  assert.doesNotMatch(result.detail, /CRED|TOKEN|ACCOUNT_TOKEN/);
+});
+
+test("refreshSanity propagates the binding failure detail (#35)", async () => {
+  const { runner } = makeHarness({
+    binding: {
+      status: 200,
+      body: { code: 10003, message: "binding broken" },
+    },
+  });
+  const result = await runner.refreshSanity();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "failed");
+  assert.equal(result.detail, "code 10003: binding broken");
+});
+
+test("refreshSanity detail names both card routes on a server error (#35)", async () => {
+  const { runner } = makeHarness({
+    card: {
+      status: 403,
+      body: { code: 10002, message: "forbidden thing" },
+    },
+  });
+  const result = await runner.refreshSanity();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "unavailable");
+  assert.match(result.detail, /card\/detail: HTTP 403, failed, code 10002: forbidden thing/);
+  assert.match(result.detail, /card: HTTP 403, failed, code 10002: forbidden thing/);
+  assert.doesNotMatch(result.detail, /CRED|TOKEN|ACCOUNT_TOKEN/);
+});
+
+test("refreshSanity detail reports a network error by kind only (#35)", async () => {
+  const { runner } = makeHarness({
+    cardThrows: new TypeError("fetch failed for secret-looking text"),
+  });
+  const result = await runner.refreshSanity();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "unavailable");
+  assert.match(result.detail, /card\/detail: network error \(TypeError\)/);
+  assert.match(result.detail, /card: network error \(TypeError\)/);
+  // The exception message itself is never surfaced.
+  assert.doesNotMatch(result.detail, /secret-looking/);
 });
 
 test("refreshSanity reads the real card/detail dungeon shape", async () => {
