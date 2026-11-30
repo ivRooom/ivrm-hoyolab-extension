@@ -787,6 +787,12 @@ function renderGameSettings(data) {
 // card — looked like "not fetched yet" (#28).
 let sanityRefreshReason = null;
 
+// The worker's diagnostic detail for the last failed sanity
+// refresh (#35): route name, HTTP status, server code/message —
+// never any credential. Shown alongside the generic failure text
+// so a failure can actually be diagnosed from a screenshot.
+let sanityRefreshDetail = null;
+
 function sanityUnavailableText(data) {
   if (
     sanityRefreshReason === "not_logged_in" ||
@@ -798,7 +804,8 @@ function sanityUnavailableText(data) {
     return "エンドフィールドのロールが見つかりませんでした。Skport でゲーム連携を確認してください。";
   }
   if (sanityRefreshReason) {
-    return "理性の取得に失敗しました。時間をおいてもう一度お試しください。";
+    const detail = sanityRefreshDetail ? `（${sanityRefreshDetail}）` : "";
+    return `理性の取得に失敗しました。${detail}時間をおいてもう一度お試しください。`;
   }
   return "まだ取得していません。下のボタンで取得できます。";
 }
@@ -1126,11 +1133,16 @@ gameStatusBox.addEventListener("click", async (event) => {
       result && result.ok === false && typeof result.reason === "string"
         ? result.reason
         : null;
+    sanityRefreshDetail =
+      result && result.ok === false && typeof result.detail === "string"
+        ? result.detail
+        : null;
   } catch {
     // The worker answers when the refresh finishes; a closed
     // channel just means we re-read the state below. The reason
     // is unknown then, so surface it as a generic failure (#28).
     sanityRefreshReason = "failed";
+    sanityRefreshDetail = null;
   } finally {
     button.disabled = false;
     await refreshAuto();

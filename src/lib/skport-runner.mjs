@@ -265,21 +265,42 @@ export function createSkportRunner(deps) {
     return { roles };
   }
 
+  // Diagnostic detail for one failed card attempt (#35). Only
+  // non-secret facts are included: the route name, the HTTP status,
+  // the classify outcome, the sanitized server code/message (via
+  // describeSkportFailureDetail), and whether the body carried no
+  // readable sanity shape. Never the cred, the sign token, or the
+  // account token.
+  function cardAttemptDetail(name, answer, sanity) {
+    const segments = [`HTTP ${answer.status}`];
+    const outcome = classifySkportResponse(answer.status, answer.body);
+    if (outcome !== "success") segments.push(outcome);
+    const detail = describeSkportFailureDetail(answer.body);
+    if (detail) segments.push(detail);
+    if (!sanity) segments.push("no sanity shape (parse failed)");
+    return `${name}: ${segments.join(", ")}`;
+  }
+
   // Best-effort sanity read for the first role. Tries the card
   // detail endpoint named by torikushiii/endfield-auto first and
   // the card endpoint named by xydesu/endfield-assistant second;
   // any failure simply leaves the previous reading in place.
+  // Returns { reading } on success, or { detail } naming what each
+  // route answered, so the popup can show why the refresh failed
+  // instead of a generic message (#35).
   async function refreshSanityWithAuth(data, auth, roles) {
     const role = roles[0];
-    if (!role) return null;
+    if (!role) return { detail: null };
     const attempts = [
-      { path: SKPORT_CARD_DETAIL_PATH, url: SKPORT_CARD_DETAIL_URL },
-      { path: SKPORT_CARD_PATH, url: SKPORT_CARD_URL },
+      { name: "card/detail", path: SKPORT_CARD_DETAIL_PATH, url: SKPORT_CARD_DETAIL_URL },
+      { name: "card", path: SKPORT_CARD_PATH, url: SKPORT_CARD_URL },
     ];
+    const failures = [];
     for (const attempt of attempts) {
       try {
         const answer = await signedFetch(auth, {
-          ...attempt,
+          path: attempt.path,
+          url: attempt.url,
           gameRole: role.gameRole,
         });
         const sanity = extractSanity(answer.body);
@@ -295,13 +316,20 @@ export function createSkportRunner(deps) {
           };
           data.state.sanity = reading;
           await deps.saveData({ state: data.state });
-          return reading;
+          return { reading };
         }
-      } catch {
-        // Try the next endpoint shape, then give up quietly.
+        failures.push(cardAttemptDetail(attempt.name, answer, sanity));
+      } catch (error) {
+        // Only the exception kind is reported; an error message
+        // could embed request details and is never surfaced.
+        const kind =
+          error && typeof error.name === "string" && error.name !== ""
+            ? error.name
+            : "Error";
+        failures.push(`${attempt.name}: network error (${kind})`);
       }
     }
-    return null;
+    return { detail: failures.join(" / ") };
   }
 
   // --------------------------------------------------------------
@@ -532,18 +560,28 @@ export function createSkportRunner(deps) {
     const auth = await authenticateAndTrack(data);
     if (auth.error) {
       await deps.saveData({ authState: data.authState });
-      return { ok: false, reason: auth.error };
+      const failure = { ok: false, reason: auth.error };
+      if (auth.detail) failure.detail = auth.detail;
+      return failure;
     }
     await deps.saveData({ authState: data.authState });
     let roles = data.state.roles;
     if (!Array.isArray(roles) || roles.length === 0) {
       const rolesResult = await fetchRoles(data, auth);
-      if (rolesResult.error) return { ok: false, reason: rolesResult.error };
+      if (rolesResult.error) {
+        const failure = { ok: false, reason: rolesResult.error };
+        if (rolesResult.detail) failure.detail = rolesResult.detail;
+        return failure;
+      }
       roles = rolesResult.roles;
     }
     if (roles.length === 0) return { ok: false, reason: "no_role" };
-    const reading = await refreshSanityWithAuth(data, auth, roles);
-    if (!reading) return { ok: false, reason: "unavailable" };
+    const { reading, detail } = await refreshSanityWithAuth(data, auth, roles);
+    if (!reading) {
+      const failure = { ok: false, reason: "unavailable" };
+      if (detail) failure.detail = detail;
+      return failure;
+    }
     return { ok: true, sanity: reading };
   }
 
