@@ -10,11 +10,19 @@
 
 // Cookie names in the order they are serialized. The first two
 // are the required pair; ltmid_v2 rides along because HoYoLAB may
-// require it as a companion value.
+// require it as a companion value. cookie_token_v2 and the account
+// ids are optional extras: the Star Rail diary (srledger) is the
+// one portal feature that needs the web-session token, so it rides
+// along when the browser has it — the API restricts its use to
+// that route (ivrm-web #2168 / #2176), and a session without it
+// still links exactly as before.
 export const HOYOLAB_SESSION_COOKIE_NAMES = [
   "ltuid_v2",
   "ltoken_v2",
   "ltmid_v2",
+  "cookie_token_v2",
+  "account_mid_v2",
+  "account_id_v2",
 ];
 export const HOYOLAB_REQUIRED_COOKIE_NAMES = ["ltuid_v2", "ltoken_v2"];
 

@@ -106,3 +106,36 @@ test("a link token is extracted only from a successful exchange", () => {
   );
   assert.equal(extractLinkToken(200, null), null);
 });
+
+test("cookie_token_v2 and the account ids ride along when present", () => {
+  const result = buildHoyolabCookieString([
+    cookie("ltuid_v2", "12345"),
+    cookie("ltoken_v2", "tok"),
+    cookie("cookie_token_v2", "webtok"),
+    cookie("account_mid_v2", "mid2"),
+    cookie("account_id_v2", "aid2"),
+  ]);
+  assert.equal(
+    result,
+    "ltuid_v2=12345; ltoken_v2=tok; cookie_token_v2=webtok; account_mid_v2=mid2; account_id_v2=aid2"
+  );
+});
+
+test("cookie_token_v2 is optional: its absence still links", () => {
+  const result = buildHoyolabCookieString([
+    cookie("ltuid_v2", "12345"),
+    cookie("ltoken_v2", "tok"),
+    cookie("ltmid_v2", "mid"),
+  ]);
+  assert.equal(result, "ltuid_v2=12345; ltoken_v2=tok; ltmid_v2=mid");
+});
+
+test("the parent-domain entry wins for cookie_token_v2 too", () => {
+  const selected = selectHoyolabSessionCookies([
+    cookie("ltuid_v2", "12345"),
+    cookie("ltoken_v2", "tok"),
+    cookie("cookie_token_v2", "host-only", "www.hoyolab.com"),
+    cookie("cookie_token_v2", "parent", ".hoyolab.com"),
+  ]);
+  assert.equal(selected.get("cookie_token_v2"), "parent");
+});
