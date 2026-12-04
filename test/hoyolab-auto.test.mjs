@@ -14,10 +14,12 @@ import {
   hoyolabDateKey,
   isCheckinDue,
   isRedeemableRecord,
+  isUsableCachedRole,
   nextCheckinAlarmTime,
   normalizeAutoSettings,
   parseHoyoCodesResponse,
   planRedeemAttempts,
+  selectRedeemRole,
 } from "../src/lib/hoyolab-auto.mjs";
 
 // The pure automation logic: hoyo-codes parsing, response
@@ -73,7 +75,6 @@ test("terminal outcomes are never attempted again", () => {
     "expired",
     "invalid",
     "usage_limit",
-    "level_insufficient",
     "family_blocked",
   ]) {
     assert.equal(isRedeemableRecord({ outcome, attempts: 1 }), false, outcome);
@@ -81,6 +82,68 @@ test("terminal outcomes are never attempted again", () => {
   assert.equal(isRedeemableRecord(undefined), true);
   assert.equal(isRedeemableRecord({ outcome: "failed", attempts: 1 }), true);
   assert.equal(isRedeemableRecord({ outcome: "failed", attempts: 2 }), false);
+});
+
+test("level_insufficient is retried up to three attempts (#37)", () => {
+  // Records written by older builds carry attempts: 1 and become
+  // redeemable again through the classification alone.
+  assert.equal(
+    isRedeemableRecord({ outcome: "level_insufficient", attempts: 1 }),
+    true
+  );
+  assert.equal(
+    isRedeemableRecord({ outcome: "level_insufficient", attempts: 2 }),
+    true
+  );
+  assert.equal(
+    isRedeemableRecord({ outcome: "level_insufficient", attempts: 3 }),
+    false
+  );
+});
+
+// ---------------------------------------------------------- roles
+
+test("role selection picks the highest level at or above 10 (#37)", () => {
+  const low = { uid: "600000001", region: "os_usa", nickname: "sub", level: 3 };
+  const main = { uid: "800000001", region: "os_asia", nickname: "main", level: 56 };
+  const mid = { uid: "700000001", region: "os_euro", nickname: "mid", level: 20 };
+  assert.equal(selectRedeemRole([low, main, mid]), main);
+  assert.equal(selectRedeemRole([mid, main, low]), main);
+  // Ties keep the API's order.
+  const other56 = { uid: "800000009", region: "os_asia", nickname: "", level: 56 };
+  assert.equal(selectRedeemRole([main, other56]), main);
+});
+
+test("role selection never uses a known low-level role (#37)", () => {
+  assert.equal(
+    selectRedeemRole([
+      { uid: "600000001", region: "os_usa", nickname: "", level: 3 },
+      { uid: "600000002", region: "os_euro", nickname: "", level: 9 },
+    ]),
+    null
+  );
+  assert.equal(selectRedeemRole([]), null);
+  // A role with no reported level is only a last resort.
+  const unknown = { uid: "800000001", region: "os_asia", nickname: "" };
+  const low = { uid: "600000001", region: "os_usa", nickname: "", level: 3 };
+  assert.equal(selectRedeemRole([low, unknown]), unknown);
+  const main = { uid: "800000002", region: "os_asia", nickname: "", level: 56 };
+  assert.equal(selectRedeemRole([unknown, main]), main);
+});
+
+test("cached roles need a known level at or above 10 (#37)", () => {
+  assert.equal(
+    isUsableCachedRole({ uid: "800000001", region: "os_asia", level: 56 }),
+    true
+  );
+  // Caches written before levels were recorded are stale.
+  assert.equal(isUsableCachedRole({ uid: "800000001", region: "os_asia" }), false);
+  assert.equal(
+    isUsableCachedRole({ uid: "800000001", region: "os_asia", level: 3 }),
+    false
+  );
+  assert.equal(isUsableCachedRole(null), false);
+  assert.equal(isUsableCachedRole({ region: "os_asia", level: 56 }), false);
 });
 
 test("planning skips recorded codes and blocks consumed families", () => {
