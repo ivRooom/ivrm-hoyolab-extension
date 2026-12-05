@@ -43,9 +43,12 @@ import {
   hoyolabDateKey,
   isCheckinDue,
   isFamilyConsumed,
+  isUsableCachedRole,
   normalizeAutoSettings,
   parseHoyoCodesResponse,
   planRedeemAttempts,
+  roleLevel,
+  selectRedeemRole,
 } from "./hoyolab-auto.mjs";
 import {
   applyAuthSignal,
@@ -251,10 +254,15 @@ export function createAutoRunner(deps) {
 
   // Finds the user's game role (uid + region) for one game through
   // the official account API, using the cached role when present.
-  // Returns null when the account has no character for the game.
+  // Every region is scanned and every role collected, then the
+  // destination is picked by selectRedeemRole (#37): the previous
+  // "first role in the first region" rule could send codes to a
+  // low-level character on another server, which HoYoLAB rejects
+  // with -2011 (level insufficient). Returns null when the account
+  // has no character the codes can be sent to.
   async function findRole(data, gameId) {
     const cached = data.state.roles[gameId];
-    if (cached?.uid && cached?.region) return cached;
+    if (isUsableCachedRole(cached)) return cached;
     const game = AUTO_GAMES[gameId];
     const regions = await deps.fetchJson(
       `${ACCOUNT_REGIONS_URL}?game_biz=${game.gameBiz}`
@@ -270,6 +278,7 @@ export function createAutoRunner(deps) {
     if (regions.status !== 200 || !Array.isArray(regionList)) {
       throw new Error("regions lookup failed");
     }
+    const candidates = [];
     for (const entry of regionList) {
       if (!entry?.region) continue;
       const roles = await deps.fetchJson(
@@ -279,20 +288,24 @@ export function createAutoRunner(deps) {
         data.authExpired = true;
         return null;
       }
-      const role = roles.body?.data?.list?.[0];
-      if (role?.game_uid) {
-        const found = {
+      const roleList = roles.body?.data?.list;
+      if (!Array.isArray(roleList)) continue;
+      for (const role of roleList) {
+        if (!role?.game_uid) continue;
+        candidates.push({
           uid: String(role.game_uid),
           region: entry.region,
           nickname: typeof role.nickname === "string" ? role.nickname : "",
-          at: deps.now().getTime(),
-        };
-        data.state.roles[gameId] = found;
-        await deps.saveData({ state: data.state });
-        return found;
+          level: roleLevel(role),
+        });
       }
     }
-    return null;
+    const selected = selectRedeemRole(candidates);
+    if (!selected) return null;
+    const found = { ...selected, at: deps.now().getTime() };
+    data.state.roles[gameId] = found;
+    await deps.saveData({ state: data.state });
+    return found;
   }
 
   // Returns the outcome plus a sanitized failure detail for the
@@ -475,7 +488,13 @@ export function createAutoRunner(deps) {
         const recorded = outcome === "rate_limited" ? "failed" : outcome;
         // A business answer (claimed, already used, expired, ...)
         // proves the session authenticated: clear any expiry.
-        if (TERMINAL_REDEEM_OUTCOMES.has(recorded) || recorded === "success") {
+        // level_insufficient is such an answer too, even though it
+        // is no longer a terminal outcome (#37).
+        if (
+          TERMINAL_REDEEM_OUTCOMES.has(recorded) ||
+          recorded === "success" ||
+          recorded === "level_insufficient"
+        ) {
           authSignal(data, "ok");
         }
         data.records = applyRedeemResult(

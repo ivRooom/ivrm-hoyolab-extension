@@ -77,6 +77,16 @@ export const REDEEM_GAP_MS = 5500;
 // once on a later cycle; after that it is left alone.
 export const MAX_REDEEM_ATTEMPTS = 2;
 
+// A "level insufficient" answer (-2011) is not terminal: it usually
+// means the attempt went to a low-level character (see #37), and the
+// same code can succeed once the destination role is fixed. It gets
+// a slightly larger retry budget than a plain failure, then stops.
+export const MAX_LEVEL_INSUFFICIENT_ATTEMPTS = 3;
+
+// Codes can only be redeemed for a character at this level or
+// above (the -2011 message states the requirement for Genshin).
+export const MIN_REDEEM_LEVEL = 10;
+
 export const AUTO_LOG_LIMIT = 100;
 
 // ----------------------------------------------------------------
@@ -180,8 +190,11 @@ export function familyKeyFor(gameId, code) {
 // Redemption records and idempotency
 //
 // records shape: { [gameId]: { [code]: {outcome, at, attempts} } }.
-// Terminal outcomes are never attempted again. "failed" is the only
-// non-terminal outcome and is retried while attempts remain.
+// Terminal outcomes are never attempted again. "failed" and
+// "level_insufficient" are the non-terminal outcomes and are
+// retried while attempts remain. Records written by older builds
+// with outcome "level_insufficient" become redeemable again through
+// this classification alone; the stored shape does not change.
 
 export const TERMINAL_REDEEM_OUTCOMES = new Set([
   "success",
@@ -190,7 +203,6 @@ export const TERMINAL_REDEEM_OUTCOMES = new Set([
   "expired",
   "invalid",
   "usage_limit",
-  "level_insufficient",
   "family_blocked",
 ]);
 
@@ -200,7 +212,57 @@ export function isRedeemableRecord(record) {
   if (record.outcome === "failed") {
     return (record.attempts ?? 1) < MAX_REDEEM_ATTEMPTS;
   }
+  if (record.outcome === "level_insufficient") {
+    return (record.attempts ?? 1) < MAX_LEVEL_INSUFFICIENT_ATTEMPTS;
+  }
   return false;
+}
+
+// ----------------------------------------------------------------
+// Redemption destination role
+//
+// The account API can return several characters for one game (one
+// per server region, sometimes more). Sending a code to a character
+// below MIN_REDEEM_LEVEL is rejected with -2011, so the destination
+// is chosen deliberately instead of "first role in the first
+// region": among the roles whose level is known to be high enough,
+// the highest level wins (ties keep the API's order). A role whose
+// level the API did not report is only a last resort, used when no
+// known-eligible role exists; a role known to be below the minimum
+// is never used.
+
+export function roleLevel(role) {
+  if (role?.level === null || role?.level === undefined || role?.level === "") {
+    return null;
+  }
+  const level = Number(role.level);
+  return Number.isFinite(level) ? level : null;
+}
+
+export function selectRedeemRole(candidates) {
+  let best = null;
+  let firstUnknown = null;
+  for (const candidate of candidates ?? []) {
+    if (!candidate?.uid || !candidate?.region) continue;
+    const level = roleLevel(candidate);
+    if (level === null) {
+      if (firstUnknown === null) firstUnknown = candidate;
+      continue;
+    }
+    if (level < MIN_REDEEM_LEVEL) continue;
+    if (best === null || level > roleLevel(best)) best = candidate;
+  }
+  return best ?? firstUnknown;
+}
+
+// A cached role is only reused when it carries a level that is
+// known to be high enough. Caches written before levels were
+// recorded (no level field) and caches of low-level roles are
+// stale: the caller must look the roles up again.
+export function isUsableCachedRole(cached) {
+  if (!cached?.uid || !cached?.region) return false;
+  const level = roleLevel(cached);
+  return level !== null && level >= MIN_REDEEM_LEVEL;
 }
 
 // A family counts as consumed when any of its codes was claimed by

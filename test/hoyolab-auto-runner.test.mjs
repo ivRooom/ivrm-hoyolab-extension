@@ -53,13 +53,22 @@ function makeHarness(options = {}) {
       };
     }
     if (url.includes("getAllRegions")) {
+      const regions = options.regions ?? [{ name: "Asia", region: "os_asia" }];
       return {
         status: 200,
-        body: { retcode: 0, data: { list: [{ name: "Asia", region: "os_asia" }] } },
+        body: { retcode: 0, data: { list: regions } },
       };
     }
     if (url.includes("getUserGameRolesByLtoken")) {
-      const biz = new URL(url).searchParams.get("game_biz");
+      const params = new URL(url).searchParams;
+      const biz = params.get("game_biz");
+      if (options.rolesByRegion) {
+        const byRegion = options.rolesByRegion[biz] ?? {};
+        return {
+          status: 200,
+          body: { retcode: 0, data: { list: byRegion[params.get("region")] ?? [] } },
+        };
+      }
       return {
         status: 200,
         body: { retcode: 0, data: { list: rolesByBiz[biz] ?? [] } },
@@ -301,6 +310,105 @@ test("terminal answers are recorded and never retried", async () => {
   assert.equal(data.records.genshin.GONECODE.outcome, "expired");
   const again = await runner.runCodeCycle();
   assert.equal(again.games.genshin.attempted, 0);
+});
+
+test("the destination is the highest-level role across regions (#37)", async () => {
+  const { runner, data, calls } = makeHarness({
+    settings: { enabled: true, games: { genshin: true, starrail: false, zzz: false } },
+    codesByGame: { genshin: ["CODEAAA"], hkrpg: [], nap: [] },
+    regions: [
+      { name: "America", region: "os_usa" },
+      { name: "Asia", region: "os_asia" },
+    ],
+    rolesByRegion: {
+      hk4e_global: {
+        os_usa: [{ game_uid: "600000001", nickname: "sub", level: 3 }],
+        os_asia: [{ game_uid: "800000001", nickname: "main", level: 56 }],
+      },
+    },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.games.genshin.attempted, 1);
+  const exchanges = exchangeCalls(calls);
+  assert.equal(exchanges.length, 1);
+  assert.match(exchanges[0], /uid=800000001/);
+  assert.match(exchanges[0], /region=os_asia/);
+  assert.equal(data.state.roles.genshin.level, 56);
+});
+
+test("no exchange is sent when every role is below level 10 (#37)", async () => {
+  const { runner, calls } = makeHarness({
+    settings: { enabled: true, games: { genshin: true, starrail: false, zzz: false } },
+    codesByGame: { genshin: ["CODEAAA"], hkrpg: [], nap: [] },
+    regions: [{ name: "America", region: "os_usa" }],
+    rolesByRegion: {
+      hk4e_global: {
+        os_usa: [{ game_uid: "600000001", nickname: "sub", level: 3 }],
+      },
+    },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.games.genshin.noRole, true);
+  assert.equal(exchangeCalls(calls).length, 0);
+});
+
+test("a level_insufficient record from an older build is retried (#37)", async () => {
+  const { runner, data } = makeHarness({
+    settings: { enabled: true, games: { genshin: true, starrail: false, zzz: false } },
+    codesByGame: { genshin: ["RETRYME"], hkrpg: [], nap: [] },
+    records: {
+      genshin: {
+        RETRYME: { outcome: "level_insufficient", at: 1, attempts: 1 },
+      },
+    },
+    rolesByBiz: {
+      hk4e_global: [{ game_uid: "800000001", nickname: "main", level: 56 }],
+    },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.games.genshin.attempted, 1);
+  assert.equal(data.records.genshin.RETRYME.outcome, "success");
+});
+
+test("level_insufficient retries stop at the attempt limit (#37)", async () => {
+  const { runner, data } = makeHarness({
+    settings: { enabled: true, games: { genshin: true, starrail: false, zzz: false } },
+    codesByGame: { genshin: ["LOWCODE"], hkrpg: [], nap: [] },
+    exchangeResults: {
+      LOWCODE: { retcode: -2011, message: "level", data: {} },
+    },
+    rolesByBiz: {
+      hk4e_global: [{ game_uid: "800000001", nickname: "main", level: 56 }],
+    },
+  });
+  await runner.runCodeCycle();
+  assert.equal(data.records.genshin.LOWCODE.attempts, 1);
+  await runner.runCodeCycle();
+  assert.equal(data.records.genshin.LOWCODE.attempts, 2);
+  await runner.runCodeCycle();
+  assert.equal(data.records.genshin.LOWCODE.attempts, 3);
+  const fourth = await runner.runCodeCycle();
+  assert.equal(fourth.games.genshin.attempted, 0);
+});
+
+test("a stale cached role without a level is looked up again (#37)", async () => {
+  const { runner, data, calls } = makeHarness({
+    settings: { enabled: true, games: { genshin: true, starrail: false, zzz: false } },
+    codesByGame: { genshin: ["CODEAAA"], hkrpg: [], nap: [] },
+    state: {
+      roles: {
+        genshin: { uid: "600000001", region: "os_usa", nickname: "sub", at: 1 },
+      },
+    },
+    rolesByBiz: {
+      hk4e_global: [{ game_uid: "800000001", nickname: "main", level: 56 }],
+    },
+  });
+  await runner.runCodeCycle();
+  const exchanges = exchangeCalls(calls);
+  assert.equal(exchanges.length, 1);
+  assert.match(exchanges[0], /uid=800000001/);
+  assert.equal(data.state.roles.genshin.uid, "800000001");
 });
 
 // ---------------------------------------------------------- risk control
