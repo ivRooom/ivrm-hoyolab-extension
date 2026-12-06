@@ -24,7 +24,7 @@
 // ----------------------------------------------------------------
 // Game registry (all games, across platforms)
 
-export const GAME_IDS = ["genshin", "starrail", "zzz", "endfield"];
+export const GAME_IDS = ["genshin", "starrail", "zzz", "petitplanet", "endfield"];
 
 export const GAME_INFO = {
   genshin: {
@@ -44,6 +44,12 @@ export const GAME_INFO = {
     label: "ゼンレスゾーンゼロ",
     platform: "hoyolab",
     icon: "icon-zzz.png",
+  },
+  petitplanet: {
+    id: "petitplanet",
+    label: "プチプラネット",
+    platform: "hoyolab",
+    icon: "icon-petitplanet.png",
   },
   endfield: {
     id: "endfield",

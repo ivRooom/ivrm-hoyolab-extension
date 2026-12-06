@@ -82,6 +82,7 @@ export const STATUS_VISIBILITY_GAMES = [
   "genshin",
   "starrail",
   "zzz",
+  "petitplanet",
   "endfield",
 ];
 
@@ -125,6 +126,7 @@ export const STATUS_ROW_LABELS = {
   genshin: "原神",
   starrail: "スターレイル",
   zzz: "ゼンレスゾーンゼロ",
+  petitplanet: "プチプラネット",
   endfield: "エンドフィールド",
 };
 

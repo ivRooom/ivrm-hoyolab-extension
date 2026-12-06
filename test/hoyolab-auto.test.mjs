@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AUTO_GAMES,
+  AUTO_GAME_IDS,
   appendAutoLog,
   applyRedeemResult,
   classifyExchangeResponse,
@@ -322,13 +324,34 @@ test("settings normalize to the opt-in defaults", () => {
   assert.deepEqual(normalizeAutoSettings("junk"), defaultAutoSettings());
   assert.deepEqual(
     normalizeAutoSettings({ enabled: true, games: { zzz: false } }),
-    { enabled: true, games: { genshin: true, starrail: true, zzz: false } }
+    {
+      enabled: true,
+      games: { genshin: true, starrail: true, zzz: false, petitplanet: true },
+    }
   );
   assert.deepEqual(enabledGameIds(defaultAutoSettings()), []);
   assert.deepEqual(
-    enabledGameIds({ enabled: true, games: { genshin: true, starrail: false, zzz: true } }),
-    ["genshin", "zzz"]
+    enabledGameIds({
+      enabled: true,
+      games: { genshin: true, starrail: false, zzz: true, petitplanet: true },
+    }),
+    ["genshin", "zzz", "petitplanet"]
   );
+});
+
+test("the Petit Planet table entry carries the verified values (#38)", () => {
+  assert.deepEqual(AUTO_GAME_IDS, ["genshin", "starrail", "zzz", "petitplanet"]);
+  assert.deepEqual(AUTO_GAMES.petitplanet, {
+    id: "petitplanet",
+    label: "プチプラネット",
+    codesGame: "hyg",
+    gameBiz: "hyg_global",
+    exchangeUrl:
+      "https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk",
+    signUrl: "https://sg-act-public-api.hoyolab.com/event/luna/hyg/os/sign",
+    actId: "e202611201450041",
+    signHeaders: { "x-rpc-signgame": "hyg" },
+  });
 });
 
 test("the run log is capped at the newest entries", () => {
