@@ -14,18 +14,19 @@ function makeHarness(options = {}) {
   const data = {
     settings: options.settings ?? {
       enabled: true,
-      games: { genshin: true, starrail: true, zzz: true },
+      games: { genshin: true, starrail: true, zzz: true, petitplanet: true },
     },
     records: options.records ?? {},
     state: options.state ?? {},
     log: [],
   };
   const calls = { fetch: [], sleep: [], requests: [] };
-  const codesByGame = options.codesByGame ?? { genshin: [], hkrpg: [], nap: [] };
+  const codesByGame = options.codesByGame ?? { genshin: [], hkrpg: [], nap: [], hyg: [] };
   const rolesByBiz = options.rolesByBiz ?? {
     hk4e_global: [{ game_uid: "800000001", nickname: "旅人" }],
     hkrpg_global: [{ game_uid: "800000002", nickname: "開拓者" }],
     nap_global: [{ game_uid: "130000003", nickname: "プロキシ" }],
+    hyg_global: [{ game_uid: "900000004", nickname: "探偵" }],
   };
   const exchangeResults = options.exchangeResults ?? {}; // code -> body or Error
   const signResults = options.signResults ?? {}; // sign url fragment -> body
@@ -74,7 +75,10 @@ function makeHarness(options = {}) {
         body: { retcode: 0, data: { list: rolesByBiz[biz] ?? [] } },
       };
     }
-    if (url.includes("webExchangeCdkeyHyl")) {
+    if (
+      url.includes("webExchangeCdkeyHyl") ||
+      url.includes("webExchangeCdkeyRisk")
+    ) {
       const code = new URL(url).searchParams.get("cdkey");
       const result = exchangeResults[code] ?? { retcode: 0, message: "OK", data: {} };
       if (result instanceof Error) throw result;
@@ -106,14 +110,19 @@ function makeHarness(options = {}) {
 
 const exchangeCalls = (calls) =>
   calls.fetch.filter((url) => url.includes("webExchangeCdkeyHyl"));
+const exchangeRiskCalls = (calls) =>
+  calls.fetch.filter((url) => url.includes("webExchangeCdkeyRisk"));
 const signCalls = (calls) => calls.fetch.filter((url) => url.includes("/sign"));
 
 // ---------------------------------------------------------- gating
 
 test("nothing runs while the master switch is off", async () => {
   const { runner, calls } = makeHarness({
-    settings: { enabled: false, games: { genshin: true, starrail: true, zzz: true } },
-    codesByGame: { genshin: ["CODE1"], hkrpg: [], nap: [] },
+    settings: {
+      enabled: false,
+      games: { genshin: true, starrail: true, zzz: true, petitplanet: true },
+    },
+    codesByGame: { genshin: ["CODE1"], hkrpg: [], nap: [], hyg: [] },
   });
   const checkin = await runner.runCheckinCycle();
   const codes = await runner.runCodeCycle();
@@ -134,8 +143,11 @@ test("a missing session stops the run and is surfaced in state", async () => {
 
 test("games turned off individually are never contacted", async () => {
   const { runner, calls } = makeHarness({
-    settings: { enabled: true, games: { genshin: true, starrail: false, zzz: false } },
-    codesByGame: { genshin: [], hkrpg: ["HSRCODE"], nap: ["ZZZCODE"] },
+    settings: {
+      enabled: true,
+      games: { genshin: true, starrail: false, zzz: false, petitplanet: false },
+    },
+    codesByGame: { genshin: [], hkrpg: ["HSRCODE"], nap: ["ZZZCODE"], hyg: ["HYGCODE"] },
   });
   await runner.runCodeCycle();
   assert.equal(
@@ -146,6 +158,10 @@ test("games turned off individually are never contacted", async () => {
     calls.fetch.some((url) => url.includes("game=nap")),
     false
   );
+  assert.equal(
+    calls.fetch.some((url) => url.includes("game=hyg")),
+    false
+  );
 });
 
 // ---------------------------------------------------------- check-in
@@ -154,12 +170,12 @@ test("check-in claims every enabled game once per HoYoLAB day", async () => {
   const { runner, data, calls } = makeHarness();
   const first = await runner.runCheckinCycle();
   assert.equal(first.ran, true);
-  assert.equal(signCalls(calls).length, 3);
+  assert.equal(signCalls(calls).length, 4);
   assert.equal(data.state.checkin.genshin.day, "2026-01-15");
   assert.equal(data.state.checkin.genshin.outcome, "success");
 
   const second = await runner.runCheckinCycle();
-  assert.equal(signCalls(calls).length, 3); // no new calls
+  assert.equal(signCalls(calls).length, 4); // no new calls
   assert.equal(second.results.genshin, "already_done");
 });
 
@@ -172,16 +188,25 @@ test("an already-claimed answer also marks the day as done", async () => {
   assert.equal(data.state.checkin.genshin.day, "2026-01-15");
 });
 
-test("the ZZZ check-in sends the signgame header, the others do not", async () => {
+test("the ZZZ and Petit Planet check-ins send their signgame headers", async () => {
   const { runner, calls } = makeHarness();
   await runner.runCheckinCycle();
   const signRequests = calls.requests.filter(({ url }) => url.includes("/sign"));
-  assert.equal(signRequests.length, 3);
+  assert.equal(signRequests.length, 4);
   const zzz = signRequests.find(({ url }) => url.includes("luna/zzz"));
   assert.deepEqual(zzz.options.headers, { "x-rpc-signgame": "zzz" });
   assert.deepEqual(zzz.options.body, { act_id: "e202406031448091" });
+  // Petit Planet signs on the sg-act-public-api host with its own
+  // signgame value (#38).
+  const petitplanet = signRequests.find(({ url }) => url.includes("luna/hyg"));
+  assert.equal(
+    petitplanet.url,
+    "https://sg-act-public-api.hoyolab.com/event/luna/hyg/os/sign"
+  );
+  assert.deepEqual(petitplanet.options.headers, { "x-rpc-signgame": "hyg" });
+  assert.deepEqual(petitplanet.options.body, { act_id: "e202611201450041" });
   for (const request of signRequests) {
-    if (request === zzz) continue;
+    if (request === zzz || request === petitplanet) continue;
     assert.equal(request.options.headers, undefined);
   }
 });
@@ -226,6 +251,28 @@ test("new codes are redeemed once, spaced by the safety gap", async () => {
   const again = await runner.runCodeCycle();
   assert.equal(again.games.genshin.attempted, 0);
   assert.equal(exchangeCalls(calls).length, 2);
+});
+
+test("Petit Planet codes redeem through the hyg Risk endpoint (#38)", async () => {
+  const { runner, data, calls } = makeHarness({
+    settings: {
+      enabled: true,
+      games: { genshin: false, starrail: false, zzz: false, petitplanet: true },
+    },
+    codesByGame: { genshin: [], hkrpg: [], nap: [], hyg: ["PLANETCODE"] },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.games.petitplanet.attempted, 1);
+  assert.equal(data.records.petitplanet.PLANETCODE.outcome, "success");
+  const exchanges = exchangeRiskCalls(calls);
+  assert.equal(exchanges.length, 1);
+  assert.match(
+    exchanges[0],
+    /^https:\/\/hyg-sdk-os\.hoyoverse\.com\/common\/apicdkey\/api\/webExchangeCdkeyRisk\?/
+  );
+  assert.match(exchanges[0], /game_biz=hyg_global/);
+  assert.match(exchanges[0], /uid=900000004/);
+  assert.equal(exchangeCalls(calls).length, 0);
 });
 
 test("a ZZZ family is closed by the first claim in the same cycle", async () => {

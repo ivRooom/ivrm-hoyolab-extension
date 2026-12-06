@@ -293,7 +293,7 @@ test("retry cycles spend the daily budget, then stop fetching", async () => {
     signResults: { "event/sol": failing, "event/luna": failing },
   });
   await runner.runCheckinCycle();
-  assert.equal(signCalls(calls).length, 3);
+  assert.equal(signCalls(calls).length, 4);
 
   for (let i = 1; i <= MAX_DAILY_CHECKIN_RETRIES; i += 1) {
     const summary = await runner.runCheckinCycle({ retry: true });
@@ -302,7 +302,7 @@ test("retry cycles spend the daily budget, then stop fetching", async () => {
   }
   assert.equal(
     signCalls(calls).length,
-    3 * (1 + MAX_DAILY_CHECKIN_RETRIES)
+    4 * (1 + MAX_DAILY_CHECKIN_RETRIES)
   );
 
   const exhausted = await runner.runCheckinCycle({ retry: true });
@@ -310,17 +310,17 @@ test("retry cycles spend the daily budget, then stop fetching", async () => {
   assert.equal(exhausted.stopReason, "retry_limit");
   assert.equal(
     signCalls(calls).length,
-    3 * (1 + MAX_DAILY_CHECKIN_RETRIES)
+    4 * (1 + MAX_DAILY_CHECKIN_RETRIES)
   );
 });
 
 test("a retry cycle after success fetches nothing", async () => {
   const { runner, calls } = makeHoyolabHarness();
   await runner.runCheckinCycle();
-  assert.equal(signCalls(calls).length, 3);
+  assert.equal(signCalls(calls).length, 4);
   const summary = await runner.runCheckinCycle({ retry: true });
   assert.equal(summary.results.genshin, "already_done");
-  assert.equal(signCalls(calls).length, 3);
+  assert.equal(signCalls(calls).length, 4);
 });
 
 test("a latched risk-control stop suppresses retries entirely", async () => {

@@ -23,7 +23,7 @@
 // ----------------------------------------------------------------
 // Game table
 
-export const AUTO_GAME_IDS = ["genshin", "starrail", "zzz"];
+export const AUTO_GAME_IDS = ["genshin", "starrail", "zzz", "petitplanet"];
 
 export const AUTO_GAMES = {
   genshin: {
@@ -59,6 +59,25 @@ export const AUTO_GAMES = {
     // The ZZZ luna sign endpoint rejects requests without this
     // header (the other games' sign endpoints do not need it).
     signHeaders: { "x-rpc-signgame": "zzz" },
+  },
+  petitplanet: {
+    id: "petitplanet",
+    label: "プチプラネット",
+    codesGame: "hyg",
+    gameBiz: "hyg_global",
+    // Petit Planet's CDK endpoint is the webExchangeCdkeyRisk
+    // variant on the hoyoverse.com host (not the hoyolab.com
+    // webExchangeCdkeyHyl the other games use); the retcode
+    // conventions are the same family. The manifest's
+    // *://*.hoyoverse.com/* host permission already covers it.
+    exchangeUrl:
+      "https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk",
+    // The sign host is sg-act-public-api (not sg-public-api) and
+    // the signgame header is required, like ZZZ. Values verified
+    // against genshin.py's implementation (see #38).
+    signUrl: "https://sg-act-public-api.hoyolab.com/event/luna/hyg/os/sign",
+    actId: "e202611201450041",
+    signHeaders: { "x-rpc-signgame": "hyg" },
   },
 };
 
@@ -102,7 +121,7 @@ export const AUTO_STORAGE_KEYS = {
 export function defaultAutoSettings() {
   return {
     enabled: false,
-    games: { genshin: true, starrail: true, zzz: true },
+    games: { genshin: true, starrail: true, zzz: true, petitplanet: true },
   };
 }
 
@@ -382,7 +401,9 @@ function baseClassification(status, body) {
 }
 
 // webExchangeCdkeyHyl retcodes (verified against daydreamer-json's
-// hoyo-auto-checkin, which drives the same endpoint):
+// hoyo-auto-checkin, which drives the same endpoint). Petit
+// Planet's webExchangeCdkeyRisk endpoint answers with the same
+// retcode family (genshin.py drives it with these conventions):
 //   0 success / -2001 expired / -2003 invalid / -2006 usage limit /
 //   -2011 level insufficient / -2017 already used by this account /
 //   -2018 already used by others (one-time code)

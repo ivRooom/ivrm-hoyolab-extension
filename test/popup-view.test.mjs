@@ -138,9 +138,16 @@ test("status visibility: key, game list, and all-on defaults (#25)", () => {
     "genshin",
     "starrail",
     "zzz",
+    "petitplanet",
     "endfield",
   ]);
-  const allOn = { genshin: true, starrail: true, zzz: true, endfield: true };
+  const allOn = {
+    genshin: true,
+    starrail: true,
+    zzz: true,
+    petitplanet: true,
+    endfield: true,
+  };
   assert.deepEqual(normalizeStatusVisibility(null), allOn);
   assert.deepEqual(normalizeStatusVisibility(undefined), allOn);
   assert.deepEqual(normalizeStatusVisibility("nope"), allOn);
@@ -149,6 +156,7 @@ test("status visibility: key, game list, and all-on defaults (#25)", () => {
     genshin: true,
     starrail: false,
     zzz: true,
+    petitplanet: true,
     endfield: true,
   });
   assert.deepEqual(
