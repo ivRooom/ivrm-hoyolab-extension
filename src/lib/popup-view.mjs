@@ -83,6 +83,7 @@ export const STATUS_VISIBILITY_GAMES = [
   "starrail",
   "zzz",
   "petitplanet",
+  "honkai3rd",
   "endfield",
 ];
 
@@ -127,6 +128,7 @@ export const STATUS_ROW_LABELS = {
   starrail: "スターレイル",
   zzz: "ゼンレスゾーンゼロ",
   petitplanet: "プチプラネット",
+  honkai3rd: "崩壊3rd",
   endfield: "エンドフィールド",
 };
 

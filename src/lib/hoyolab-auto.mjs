@@ -23,7 +23,13 @@
 // ----------------------------------------------------------------
 // Game table
 
-export const AUTO_GAME_IDS = ["genshin", "starrail", "zzz", "petitplanet"];
+export const AUTO_GAME_IDS = [
+  "genshin",
+  "starrail",
+  "zzz",
+  "petitplanet",
+  "honkai3rd",
+];
 
 export const AUTO_GAMES = {
   genshin: {
@@ -79,7 +85,40 @@ export const AUTO_GAMES = {
     actId: "e202611201450041",
     signHeaders: { "x-rpc-signgame": "hyg" },
   },
+  honkai3rd: {
+    id: "honkai3rd",
+    label: "崩壊3rd",
+    gameBiz: "bh3_os",
+    // Check-in only (#41): Honkai Impact 3rd has no web gift-code
+    // redemption at all (codes are redeemed in-game), so this
+    // entry deliberately carries no codesGame / exchangeUrl and
+    // the code cycle skips it (see supportsCodeRedemption).
+    // The sign endpoint belongs to the mani family, not luna: it
+    // lives on sg-public-api, takes the act_id as a query
+    // parameter (genshin.py's form — the runner's JSON body
+    // carries it too), and requires the signgame header, like
+    // ZZZ. The mani/luna difference genshin.py documents for
+    // *resign* payloads (luna adds uid/region) never arises
+    // here: this extension has no resign flow, and its sign
+    // request is the plain act_id POST for every game.
+    signUrl:
+      "https://sg-public-api.hoyolab.com/event/mani/sign?act_id=e202110291205111",
+    actId: "e202110291205111",
+    signHeaders: { "x-rpc-signgame": "bh3" },
+  },
 };
+
+// Whether a game takes part in the gift-code cycle. A game
+// redeems on the web only when it has both a hoyo-codes feed and
+// a web exchange endpoint; check-in-only games (Honkai Impact
+// 3rd) have neither and are skipped by the code cycle while the
+// check-in cycle still claims their daily sign.
+export function supportsCodeRedemption(game) {
+  return (
+    typeof game?.codesGame === "string" &&
+    typeof game?.exchangeUrl === "string"
+  );
+}
 
 export const HOYO_CODES_API_URL = "https://hoyo-codes.seria.moe/codes";
 export const ACCOUNT_REGIONS_URL =
@@ -121,7 +160,13 @@ export const AUTO_STORAGE_KEYS = {
 export function defaultAutoSettings() {
   return {
     enabled: false,
-    games: { genshin: true, starrail: true, zzz: true, petitplanet: true },
+    games: {
+      genshin: true,
+      starrail: true,
+      zzz: true,
+      petitplanet: true,
+      honkai3rd: true,
+    },
   };
 }
 
@@ -424,8 +469,8 @@ export function classifyExchangeResponse(status, body) {
 }
 
 // Daily sign retcodes: 0 success, -5003 already claimed today
-// (genshin.py's AlreadyClaimed). The luna/sol sign endpoints share
-// the same convention.
+// (genshin.py's AlreadyClaimed). The luna/sol/mani sign endpoints
+// share the same convention.
 export function classifySignResponse(status, body) {
   const base = baseClassification(status, body);
   if (base !== null) return base;

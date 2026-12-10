@@ -24,7 +24,14 @@
 // ----------------------------------------------------------------
 // Game registry (all games, across platforms)
 
-export const GAME_IDS = ["genshin", "starrail", "zzz", "petitplanet", "endfield"];
+export const GAME_IDS = [
+  "genshin",
+  "starrail",
+  "zzz",
+  "petitplanet",
+  "honkai3rd",
+  "endfield",
+];
 
 export const GAME_INFO = {
   genshin: {
@@ -50,6 +57,16 @@ export const GAME_INFO = {
     label: "プチプラネット",
     platform: "hoyolab",
     icon: "icon-petitplanet.png",
+  },
+  honkai3rd: {
+    id: "honkai3rd",
+    label: "崩壊3rd",
+    platform: "hoyolab",
+    // The icon file is added separately (binary assets cannot
+    // ride the text push path); until it lands, the popup's
+    // text-dot fallback ("崩") stands in, like Petit Planet's
+    // icon did before its file arrived (#41).
+    icon: "icon-honkai3rd.png",
   },
   endfield: {
     id: "endfield",
