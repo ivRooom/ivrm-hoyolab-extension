@@ -139,6 +139,7 @@ test("status visibility: key, game list, and all-on defaults (#25)", () => {
     "starrail",
     "zzz",
     "petitplanet",
+    "honkai3rd",
     "endfield",
   ]);
   const allOn = {
@@ -146,6 +147,7 @@ test("status visibility: key, game list, and all-on defaults (#25)", () => {
     starrail: true,
     zzz: true,
     petitplanet: true,
+    honkai3rd: true,
     endfield: true,
   };
   assert.deepEqual(normalizeStatusVisibility(null), allOn);
@@ -157,6 +159,7 @@ test("status visibility: key, game list, and all-on defaults (#25)", () => {
     starrail: false,
     zzz: true,
     petitplanet: true,
+    honkai3rd: true,
     endfield: true,
   });
   assert.deepEqual(

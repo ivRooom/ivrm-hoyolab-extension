@@ -23,6 +23,7 @@ test("defaults show every game and enable automation per game", () => {
     "starrail",
     "zzz",
     "petitplanet",
+    "honkai3rd",
     "endfield",
   ]);
   assert.deepEqual(automationGameIds(settings), [
@@ -30,6 +31,7 @@ test("defaults show every game and enable automation per game", () => {
     "starrail",
     "zzz",
     "petitplanet",
+    "honkai3rd",
     "endfield",
   ]);
 });
@@ -59,12 +61,14 @@ test("a hidden game is excluded from automation even when its automation switch 
     "starrail",
     "zzz",
     "petitplanet",
+    "honkai3rd",
     "endfield",
   ]);
   assert.deepEqual(visibleGameIds(settings), [
     "starrail",
     "zzz",
     "petitplanet",
+    "honkai3rd",
     "endfield",
   ]);
 });
@@ -91,16 +95,18 @@ test("migration carries the legacy per-game switches into automation", () => {
   assert.equal(settings.automation.zzz, false);
   // Endfield has no legacy entry and starts on (still gated by the
   // master switch, like any untouched legacy game). Petit Planet
-  // is a HoYoLAB game the legacy switches never knew, so it also
-  // starts on by the same rule.
+  // and Honkai Impact 3rd are HoYoLAB games the legacy switches
+  // never knew, so they also start on by the same rule.
   assert.equal(settings.automation.endfield, true);
   assert.equal(settings.automation.petitplanet, true);
+  assert.equal(settings.automation.honkai3rd, true);
   // The legacy UI always showed every game, so display starts on.
   assert.deepEqual(settings.display, {
     genshin: true,
     starrail: true,
     zzz: true,
     petitplanet: true,
+    honkai3rd: true,
     endfield: true,
   });
 });
@@ -125,6 +131,7 @@ test("the HoYoLAB settings normalization applies the per-game override", () => {
     starrail: true,
     zzz: true,
     petitplanet: true,
+    honkai3rd: true,
   });
   // A hidden game drops out of the effective HoYoLAB switches.
   const withGameSettings = normalizeAutoSettings(legacy, {

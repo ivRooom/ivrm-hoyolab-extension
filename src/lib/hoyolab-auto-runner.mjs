@@ -49,6 +49,7 @@ import {
   planRedeemAttempts,
   roleLevel,
   selectRedeemRole,
+  supportsCodeRedemption,
 } from "./hoyolab-auto.mjs";
 import {
   applyAuthSignal,
@@ -348,6 +349,10 @@ export function createAutoRunner(deps) {
 
     for (const gameId of enabledGameIds(data.settings)) {
       const game = AUTO_GAMES[gameId];
+      // Check-in-only games (Honkai Impact 3rd, #41) have no web
+      // redemption to run, so they simply do not appear in this
+      // cycle — no code fetch, no role lookup, no summary entry.
+      if (!supportsCodeRedemption(game)) continue;
       const gameSummary = { attempted: 0, outcomes: {} };
       summary.games[gameId] = gameSummary;
 
