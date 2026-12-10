@@ -224,7 +224,16 @@ function makeHoyolabHarness(options = {}) {
   const data = {
     settings: options.settings ?? {
       enabled: true,
-      games: { genshin: true, starrail: true, zzz: true },
+      // Petit Planet rides along through the defaults (the sign
+      // counts below include it); Honkai Impact 3rd is pinned off
+      // so these counts stay about the retry budget, not coverage.
+      games: {
+        genshin: true,
+        starrail: true,
+        zzz: true,
+        petitplanet: true,
+        honkai3rd: false,
+      },
     },
     records: {},
     state: options.state ?? {},

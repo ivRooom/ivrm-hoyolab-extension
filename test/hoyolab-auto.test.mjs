@@ -22,6 +22,7 @@ import {
   parseHoyoCodesResponse,
   planRedeemAttempts,
   selectRedeemRole,
+  supportsCodeRedemption,
 } from "../src/lib/hoyolab-auto.mjs";
 
 // The pure automation logic: hoyo-codes parsing, response
@@ -326,21 +327,32 @@ test("settings normalize to the opt-in defaults", () => {
     normalizeAutoSettings({ enabled: true, games: { zzz: false } }),
     {
       enabled: true,
-      games: { genshin: true, starrail: true, zzz: false, petitplanet: true },
+      games: {
+        genshin: true,
+        starrail: true,
+        zzz: false,
+        petitplanet: true,
+        honkai3rd: true,
+      },
     }
   );
   assert.deepEqual(enabledGameIds(defaultAutoSettings()), []);
   assert.deepEqual(
     enabledGameIds({
       enabled: true,
-      games: { genshin: true, starrail: false, zzz: true, petitplanet: true },
+      games: {
+        genshin: true,
+        starrail: false,
+        zzz: true,
+        petitplanet: true,
+        honkai3rd: true,
+      },
     }),
-    ["genshin", "zzz", "petitplanet"]
+    ["genshin", "zzz", "petitplanet", "honkai3rd"]
   );
 });
 
 test("the Petit Planet table entry carries the verified values (#38)", () => {
-  assert.deepEqual(AUTO_GAME_IDS, ["genshin", "starrail", "zzz", "petitplanet"]);
   assert.deepEqual(AUTO_GAMES.petitplanet, {
     id: "petitplanet",
     label: "プチプラネット",
@@ -352,6 +364,32 @@ test("the Petit Planet table entry carries the verified values (#38)", () => {
     actId: "e202611201450041",
     signHeaders: { "x-rpc-signgame": "hyg" },
   });
+});
+
+test("the Honkai Impact 3rd entry is check-in-only on the mani endpoint (#41)", () => {
+  assert.deepEqual(AUTO_GAME_IDS, [
+    "genshin",
+    "starrail",
+    "zzz",
+    "petitplanet",
+    "honkai3rd",
+  ]);
+  // No codesGame / exchangeUrl: HI3 codes redeem in-game only,
+  // so there is nothing for the code cycle to call.
+  assert.deepEqual(AUTO_GAMES.honkai3rd, {
+    id: "honkai3rd",
+    label: "崩壊3rd",
+    gameBiz: "bh3_os",
+    signUrl:
+      "https://sg-public-api.hoyolab.com/event/mani/sign?act_id=e202110291205111",
+    actId: "e202110291205111",
+    signHeaders: { "x-rpc-signgame": "bh3" },
+  });
+  assert.equal(supportsCodeRedemption(AUTO_GAMES.honkai3rd), false);
+  assert.equal(supportsCodeRedemption(AUTO_GAMES.genshin), true);
+  assert.equal(supportsCodeRedemption(AUTO_GAMES.petitplanet), true);
+  assert.equal(supportsCodeRedemption(undefined), false);
+  assert.equal(supportsCodeRedemption({ codesGame: "x" }), false);
 });
 
 test("the run log is capped at the newest entries", () => {

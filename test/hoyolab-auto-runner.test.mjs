@@ -14,7 +14,13 @@ function makeHarness(options = {}) {
   const data = {
     settings: options.settings ?? {
       enabled: true,
-      games: { genshin: true, starrail: true, zzz: true, petitplanet: true },
+      games: {
+        genshin: true,
+        starrail: true,
+        zzz: true,
+        petitplanet: true,
+        honkai3rd: true,
+      },
     },
     records: options.records ?? {},
     state: options.state ?? {},
@@ -120,7 +126,13 @@ test("nothing runs while the master switch is off", async () => {
   const { runner, calls } = makeHarness({
     settings: {
       enabled: false,
-      games: { genshin: true, starrail: true, zzz: true, petitplanet: true },
+      games: {
+        genshin: true,
+        starrail: true,
+        zzz: true,
+        petitplanet: true,
+        honkai3rd: true,
+      },
     },
     codesByGame: { genshin: ["CODE1"], hkrpg: [], nap: [], hyg: [] },
   });
@@ -170,12 +182,13 @@ test("check-in claims every enabled game once per HoYoLAB day", async () => {
   const { runner, data, calls } = makeHarness();
   const first = await runner.runCheckinCycle();
   assert.equal(first.ran, true);
-  assert.equal(signCalls(calls).length, 4);
+  assert.equal(signCalls(calls).length, 5);
   assert.equal(data.state.checkin.genshin.day, "2026-01-15");
   assert.equal(data.state.checkin.genshin.outcome, "success");
+  assert.equal(data.state.checkin.honkai3rd.outcome, "success");
 
   const second = await runner.runCheckinCycle();
-  assert.equal(signCalls(calls).length, 4); // no new calls
+  assert.equal(signCalls(calls).length, 5); // no new calls
   assert.equal(second.results.genshin, "already_done");
 });
 
@@ -188,11 +201,11 @@ test("an already-claimed answer also marks the day as done", async () => {
   assert.equal(data.state.checkin.genshin.day, "2026-01-15");
 });
 
-test("the ZZZ and Petit Planet check-ins send their signgame headers", async () => {
+test("the ZZZ, Petit Planet and Honkai Impact 3rd check-ins send their signgame headers", async () => {
   const { runner, calls } = makeHarness();
   await runner.runCheckinCycle();
   const signRequests = calls.requests.filter(({ url }) => url.includes("/sign"));
-  assert.equal(signRequests.length, 4);
+  assert.equal(signRequests.length, 5);
   const zzz = signRequests.find(({ url }) => url.includes("luna/zzz"));
   assert.deepEqual(zzz.options.headers, { "x-rpc-signgame": "zzz" });
   assert.deepEqual(zzz.options.body, { act_id: "e202406031448091" });
@@ -205,8 +218,20 @@ test("the ZZZ and Petit Planet check-ins send their signgame headers", async () 
   );
   assert.deepEqual(petitplanet.options.headers, { "x-rpc-signgame": "hyg" });
   assert.deepEqual(petitplanet.options.body, { act_id: "e202611201450041" });
+  // Honkai Impact 3rd signs on the mani endpoint (#41): the
+  // act_id rides the query string (genshin.py's form) as well as
+  // the shared JSON body, with the bh3 signgame header.
+  const honkai3rd = signRequests.find(({ url }) => url.includes("event/mani"));
+  assert.equal(
+    honkai3rd.url,
+    "https://sg-public-api.hoyolab.com/event/mani/sign?act_id=e202110291205111"
+  );
+  assert.deepEqual(honkai3rd.options.headers, { "x-rpc-signgame": "bh3" });
+  assert.deepEqual(honkai3rd.options.body, { act_id: "e202110291205111" });
   for (const request of signRequests) {
-    if (request === zzz || request === petitplanet) continue;
+    if (request === zzz || request === petitplanet || request === honkai3rd) {
+      continue;
+    }
     assert.equal(request.options.headers, undefined);
   }
 });
@@ -273,6 +298,29 @@ test("Petit Planet codes redeem through the hyg Risk endpoint (#38)", async () =
   assert.match(exchanges[0], /game_biz=hyg_global/);
   assert.match(exchanges[0], /uid=900000004/);
   assert.equal(exchangeCalls(calls).length, 0);
+});
+
+test("the code cycle skips the check-in-only Honkai Impact 3rd entirely (#41)", async () => {
+  const { runner, data, calls } = makeHarness({
+    settings: {
+      enabled: true,
+      games: {
+        genshin: false,
+        starrail: false,
+        zzz: false,
+        petitplanet: false,
+        honkai3rd: true,
+      },
+    },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.ran, true);
+  // No code feed, no role lookup, no exchange: HI3 has no web
+  // redemption, so the cycle never contacts anything for it and
+  // it gets no summary entry.
+  assert.equal(calls.fetch.length, 0);
+  assert.equal(summary.games.honkai3rd, undefined);
+  assert.deepEqual(data.records, {});
 });
 
 test("a ZZZ family is closed by the first claim in the same cycle", async () => {
