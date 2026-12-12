@@ -40,6 +40,7 @@ import {
   classifySignResponse,
   describeFailureDetail,
   enabledGameIds,
+  exchangeMethodFor,
   hoyolabDateKey,
   isCheckinDue,
   isFamilyConsumed,
@@ -315,27 +316,69 @@ export function createAutoRunner(deps) {
 
   // Returns the outcome plus a sanitized failure detail for the
   // run log; the detail is only the retcode and server message
-  // (see describeFailureDetail) and is empty on success.
+  // (see describeFailureDetail) and is empty on success. It also
+  // reports whether the server answered at all: an answer is a
+  // JSON body carrying a numeric retcode. Anything else — the
+  // fetch threw, or the answer was not JSON (an error page from
+  // an endpoint that rejected the request form) — means the
+  // exchange was never processed, which the caller uses to keep
+  // the attempt off the retry budget (#49).
   async function redeemOne(game, role, code) {
-    const params = new URLSearchParams({
-      game_biz: game.gameBiz,
-      region: role.region,
-      cdkey: code,
-      lang: "ja",
-      sLangKey: "ja-jp",
-      uid: role.uid,
-    });
-    try {
-      const { status, body } = await deps.fetchJson(
-        `${game.exchangeUrl}?${params.toString()}`
-      );
-      const outcome = classifyExchangeResponse(status, body);
-      return {
-        outcome,
-        detail: outcome === "success" ? "" : describeFailureDetail(body),
+    let url = game.exchangeUrl;
+    let options;
+    if (exchangeMethodFor(game) === "POST") {
+      // The Risk form (genshin.py's redeem_code for Petit
+      // Planet): a JSON body with the fields the reference
+      // clients send. The uid goes as a number, the way
+      // genshin.py sends it; role uids are the binding API's
+      // numeric strings. The reference clients also set Origin /
+      // Referer headers for the game's site, which fetch forbids
+      // a browser context from setting; the session cookies ride
+      // along as usual.
+      options = {
+        method: "POST",
+        body: {
+          uid: /^\d+$/.test(role.uid) ? Number(role.uid) : role.uid,
+          region: role.region,
+          lang: "ja",
+          cdkey: code,
+          game_biz: game.gameBiz,
+          platform: "4",
+          device_uuid: crypto.randomUUID(),
+          t: Math.floor(deps.now().getTime() / 1000),
+        },
       };
+    } else {
+      const params = new URLSearchParams({
+        game_biz: game.gameBiz,
+        region: role.region,
+        cdkey: code,
+        lang: "ja",
+        sLangKey: "ja-jp",
+        uid: role.uid,
+      });
+      url = `${game.exchangeUrl}?${params.toString()}`;
+    }
+    try {
+      const { status, body } = await deps.fetchJson(url, options);
+      const outcome = classifyExchangeResponse(status, body);
+      const answered =
+        body !== null &&
+        typeof body === "object" &&
+        typeof body.retcode === "number";
+      let detail = "";
+      if (outcome !== "success") {
+        detail = describeFailureDetail(body);
+        if (detail === "" && body === null) {
+          // Not JSON at all: keep the HTTP status so a later
+          // failure can be told apart — a 404 / 405 here is the
+          // signature of a rejected request form (#49).
+          detail = `HTTP ${status}`;
+        }
+      }
+      return { outcome, detail, answered };
     } catch {
-      return { outcome: "failed", detail: "" };
+      return { outcome: "failed", detail: "", answered: false };
     }
   }
 
@@ -455,7 +498,11 @@ export function createAutoRunner(deps) {
         }
         if (!firstAttempt) await deps.sleep(REDEEM_GAP_MS);
         firstAttempt = false;
-        const { outcome, detail } = await redeemOne(game, role, entry.code);
+        const { outcome, detail, answered } = await redeemOne(
+          game,
+          role,
+          entry.code
+        );
         gameSummary.attempted += 1;
         gameSummary.outcomes[entry.code] = outcome;
         if (outcome === "risk_control") {
@@ -495,6 +542,12 @@ export function createAutoRunner(deps) {
         // retried on the next cycle, and the rest of this game is
         // postponed rather than hammering a busy API.
         const recorded = outcome === "rate_limited" ? "failed" : outcome;
+        // An unanswered attempt (a transport failure, #49) is
+        // still recorded — the run stays visible and the code is
+        // planned again next cycle — but it does not spend from
+        // the retry budget. Only a "failed" can be unanswered;
+        // every answered outcome counts exactly as before.
+        const countAttempt = recorded !== "failed" || answered;
         // A business answer (claimed, already used, expired, ...)
         // proves the session authenticated: clear any expiry.
         // level_insufficient is such an answer too, even though it
@@ -512,7 +565,8 @@ export function createAutoRunner(deps) {
           entry.code,
           recorded,
           deps.now().getTime(),
-          knownCodes
+          knownCodes,
+          { countAttempt }
         );
         const attemptEntry = {
           kind: "redeem",

@@ -12,6 +12,7 @@ import {
   describeAutoOutcomeHint,
   describeFailureDetail,
   enabledGameIds,
+  exchangeMethodFor,
   familyKeyFor,
   hoyolabDateKey,
   isCheckinDue,
@@ -237,6 +238,39 @@ test("a claim marks family siblings as blocked, failures do not", () => {
   assert.equal(records.zzz.ZZZ25AAAA.attempts, 2);
 });
 
+test("an unanswered failure is recorded without spending an attempt (#49)", () => {
+  let records = applyRedeemResult(
+    {},
+    "petitplanet",
+    "CODE1",
+    "failed",
+    100,
+    [],
+    { countAttempt: false }
+  );
+  assert.equal(records.petitplanet.CODE1.outcome, "failed");
+  assert.equal(records.petitplanet.CODE1.attempts, 0);
+  // The record stays redeemable: the budget was never touched.
+  assert.equal(isRedeemableRecord(records.petitplanet.CODE1), true);
+
+  // Repeated transport failures still spend nothing.
+  records = applyRedeemResult(
+    records,
+    "petitplanet",
+    "CODE1",
+    "failed",
+    200,
+    [],
+    { countAttempt: false }
+  );
+  assert.equal(records.petitplanet.CODE1.attempts, 0);
+  assert.equal(isRedeemableRecord(records.petitplanet.CODE1), true);
+
+  // An answered failure after that spends from the budget as usual.
+  records = applyRedeemResult(records, "petitplanet", "CODE1", "failed", 300);
+  assert.equal(records.petitplanet.CODE1.attempts, 1);
+});
+
 test("already_used also consumes the family slot", () => {
   const records = applyRedeemResult(
     {},
@@ -304,6 +338,32 @@ test("a verification payload classifies as risk control", () => {
       data: { is_risk: true },
     }),
     "risk_control"
+  );
+});
+
+test("the Risk endpoint's verification payload classifies as risk control (#49)", () => {
+  // The verification demand rides along with retcode 0; without
+  // recognizing the payload the answer would read as a success.
+  assert.equal(
+    classifyExchangeResponse(200, {
+      retcode: 0,
+      message: "OK",
+      data: { gee_test_param: { should_pop_verify: true } },
+    }),
+    "risk_control"
+  );
+  // No demand in the payload: the same retcode is a plain success.
+  assert.equal(
+    classifyExchangeResponse(200, {
+      retcode: 0,
+      message: "OK",
+      data: { gee_test_param: { should_pop_verify: false } },
+    }),
+    "success"
+  );
+  assert.equal(
+    classifyExchangeResponse(200, { retcode: 0, message: "OK", data: {} }),
+    "success"
   );
 });
 
@@ -405,12 +465,24 @@ test("the Petit Planet table entry carries the verified values (#38)", () => {
     gameBiz: "hyg_global",
     exchangeUrl:
       "https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk",
+    // The Risk endpoint is posted to, not queried (#49).
+    exchangeMethod: "POST",
     signUrl: "https://sg-act-public-api.hoyolab.com/event/luna/hyg/os/sign",
     actId: "e202611201450041",
     // No level gate for code redemption (#47).
     minRedeemLevel: 0,
     signHeaders: { "x-rpc-signgame": "hyg" },
   });
+});
+
+test("only the Risk endpoint's game exchanges by POST (#49)", () => {
+  assert.equal(exchangeMethodFor(AUTO_GAMES.petitplanet), "POST");
+  assert.equal(exchangeMethodFor(AUTO_GAMES.genshin), "GET");
+  assert.equal(exchangeMethodFor(AUTO_GAMES.starrail), "GET");
+  assert.equal(exchangeMethodFor(AUTO_GAMES.zzz), "GET");
+  assert.equal(exchangeMethodFor(AUTO_GAMES.honkai3rd), "GET");
+  assert.equal(exchangeMethodFor(undefined), "GET");
+  assert.equal(exchangeMethodFor({ exchangeMethod: "post" }), "GET");
 });
 
 test("the Honkai Impact 3rd entry is check-in-only on the mani endpoint (#41)", () => {
