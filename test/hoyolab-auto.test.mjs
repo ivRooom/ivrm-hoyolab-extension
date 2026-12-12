@@ -7,6 +7,7 @@ import {
   applyRedeemResult,
   classifyExchangeResponse,
   classifySignResponse,
+  codeEnabledGameIds,
   countSuccessfulRedeems,
   defaultAutoSettings,
   describeAutoOutcomeHint,
@@ -425,13 +426,16 @@ test("check-in is due only when today's HoYoLAB day is unclaimed", () => {
 
 // ---------------------------------------------------------- settings & log
 
-test("settings normalize to the opt-in defaults", () => {
+test("settings normalize to the split defaults", () => {
   assert.deepEqual(normalizeAutoSettings(undefined), defaultAutoSettings());
   assert.deepEqual(normalizeAutoSettings("junk"), defaultAutoSettings());
   assert.deepEqual(
     normalizeAutoSettings({ enabled: true, games: { zzz: false } }),
     {
       enabled: true,
+      // Legacy save without codesEnabled: the single switch drove
+      // both cycles, so it carries over as the fallback.
+      codesEnabled: true,
       games: {
         genshin: true,
         starrail: true,
@@ -441,7 +445,6 @@ test("settings normalize to the opt-in defaults", () => {
       },
     }
   );
-  assert.deepEqual(enabledGameIds(defaultAutoSettings()), []);
   assert.deepEqual(
     enabledGameIds({
       enabled: true,
@@ -455,6 +458,44 @@ test("settings normalize to the opt-in defaults", () => {
     }),
     ["genshin", "zzz", "petitplanet", "honkai3rd"]
   );
+});
+
+test("check-in defaults on and code redemption defaults off (#52)", () => {
+  // Nothing saved (fresh install / reinstall): check-in runs,
+  // code redemption does not.
+  const fresh = normalizeAutoSettings(undefined);
+  assert.equal(fresh.enabled, true);
+  assert.equal(fresh.codesEnabled, false);
+  assert.deepEqual(enabledGameIds(fresh), [...AUTO_GAME_IDS]);
+  assert.deepEqual(codeEnabledGameIds(fresh), []);
+
+  // An explicit OFF saved before the split stays off for both
+  // cycles — the new default never overrides a saved value.
+  const savedOff = normalizeAutoSettings({ enabled: false });
+  assert.equal(savedOff.enabled, false);
+  assert.equal(savedOff.codesEnabled, false);
+  assert.deepEqual(enabledGameIds(savedOff), []);
+  assert.deepEqual(codeEnabledGameIds(savedOff), []);
+
+  // A legacy ON save keeps both cycles on via the fallback.
+  const savedOn = normalizeAutoSettings({ enabled: true });
+  assert.equal(savedOn.enabled, true);
+  assert.equal(savedOn.codesEnabled, true);
+  assert.deepEqual(codeEnabledGameIds(savedOn), [...AUTO_GAME_IDS]);
+
+  // Once split values are saved, each switch stands on its own.
+  const codesOnly = normalizeAutoSettings({
+    enabled: false,
+    codesEnabled: true,
+  });
+  assert.deepEqual(enabledGameIds(codesOnly), []);
+  assert.deepEqual(codeEnabledGameIds(codesOnly), [...AUTO_GAME_IDS]);
+  const checkinOnly = normalizeAutoSettings({
+    enabled: true,
+    codesEnabled: false,
+  });
+  assert.deepEqual(enabledGameIds(checkinOnly), [...AUTO_GAME_IDS]);
+  assert.deepEqual(codeEnabledGameIds(checkinOnly), []);
 });
 
 test("the Petit Planet table entry carries the verified values (#38)", () => {

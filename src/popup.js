@@ -643,6 +643,7 @@ refreshLinkSummary();
 //   so the HoYoLAB worker sees the same picture either way.
 
 const autoEnabled = document.getElementById("auto-enabled");
+const autoCodesEnabled = document.getElementById("auto-codes-enabled");
 const autoStatus = document.getElementById("auto-status");
 const autoCounts = document.getElementById("auto-counts");
 const autoLog = document.getElementById("auto-log");
@@ -768,7 +769,8 @@ function renderGameSettings(data) {
     autoInput.dataset.switch = "automation";
     autoInput.checked = data.gameSettings.automation[id];
     autoInput.disabled =
-      !data.settings.enabled || !data.gameSettings.display[id];
+      (!data.settings.enabled && !data.settings.codesEnabled) ||
+      !data.gameSettings.display[id];
     const autoSwitch = document.createElement("span");
     autoSwitch.className = "switch";
     autoSwitch.setAttribute("aria-hidden", "true");
@@ -901,12 +903,13 @@ function renderAuthBanner(data) {
 function renderAuto(data) {
   renderAuthBanner(data);
   autoEnabled.checked = data.settings.enabled;
+  autoCodesEnabled.checked = data.settings.codesEnabled;
   renderGameSettings(data);
   renderGameStatus(data);
   renderHistory(data);
 
   const riskControl = data.state.riskControl || data.skportState.riskControl;
-  if (!data.settings.enabled) {
+  if (!data.settings.enabled && !data.settings.codesEnabled) {
     setStatus(autoStatus, "オフになっています。", null);
   } else if (riskControl) {
     setStatus(
@@ -1106,6 +1109,13 @@ async function refreshAuto() {
 autoEnabled.addEventListener("change", async () => {
   const data = await readAutoData();
   data.settings.enabled = autoEnabled.checked;
+  await writeAutoSettings(data.settings);
+  await refreshAuto();
+});
+
+autoCodesEnabled.addEventListener("change", async () => {
+  const data = await readAutoData();
+  data.settings.codesEnabled = autoCodesEnabled.checked;
   await writeAutoSettings(data.settings);
   await refreshAuto();
 });
