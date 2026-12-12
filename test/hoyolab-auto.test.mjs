@@ -17,6 +17,7 @@ import {
   isCheckinDue,
   isRedeemableRecord,
   isUsableCachedRole,
+  minRedeemLevelFor,
   nextCheckinAlarmTime,
   normalizeAutoSettings,
   parseHoyoCodesResponse,
@@ -147,6 +148,50 @@ test("cached roles need a known level at or above 10 (#37)", () => {
   );
   assert.equal(isUsableCachedRole(null), false);
   assert.equal(isUsableCachedRole({ region: "os_asia", level: 56 }), false);
+});
+
+test("the level gate is per-game and Petit Planet has none (#47)", () => {
+  assert.equal(minRedeemLevelFor(AUTO_GAMES.genshin), 10);
+  assert.equal(minRedeemLevelFor(AUTO_GAMES.starrail), 10);
+  assert.equal(minRedeemLevelFor(AUTO_GAMES.zzz), 10);
+  assert.equal(minRedeemLevelFor(AUTO_GAMES.petitplanet), 0);
+  // Entries without the field (and unknown games) keep the default.
+  assert.equal(minRedeemLevelFor(AUTO_GAMES.honkai3rd), 10);
+  assert.equal(minRedeemLevelFor(undefined), 10);
+});
+
+test("a level 1 Petit Planet role is a valid destination (#47)", () => {
+  const gate = minRedeemLevelFor(AUTO_GAMES.petitplanet);
+  const role = { uid: "900000004", region: "os_asia", nickname: "", level: 1 };
+  assert.equal(selectRedeemRole([role], gate), role);
+  // The highest level still wins among the eligible roles.
+  const higher = { uid: "900000005", region: "os_asia", nickname: "", level: 4 };
+  assert.equal(selectRedeemRole([role, higher], gate), higher);
+});
+
+test("Genshin still excludes level 9 and accepts level 10 (#47)", () => {
+  const gate = minRedeemLevelFor(AUTO_GAMES.genshin);
+  const nine = { uid: "600000001", region: "os_usa", nickname: "", level: 9 };
+  const ten = { uid: "800000001", region: "os_asia", nickname: "", level: 10 };
+  assert.equal(selectRedeemRole([nine], gate), null);
+  assert.equal(selectRedeemRole([nine, ten], gate), ten);
+});
+
+test("cached roles follow the same per-game gate (#47)", () => {
+  const gate = minRedeemLevelFor(AUTO_GAMES.petitplanet);
+  assert.equal(
+    isUsableCachedRole({ uid: "900000004", region: "os_asia", level: 1 }, gate),
+    true
+  );
+  // With no gate, even a cache without a recorded level is usable.
+  assert.equal(isUsableCachedRole({ uid: "900000004", region: "os_asia" }, gate), true);
+  assert.equal(
+    isUsableCachedRole(
+      { uid: "800000001", region: "os_asia", level: 1 },
+      minRedeemLevelFor(AUTO_GAMES.genshin)
+    ),
+    false
+  );
 });
 
 test("planning skips recorded codes and blocks consumed families", () => {
@@ -362,6 +407,8 @@ test("the Petit Planet table entry carries the verified values (#38)", () => {
       "https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk",
     signUrl: "https://sg-act-public-api.hoyolab.com/event/luna/hyg/os/sign",
     actId: "e202611201450041",
+    // No level gate for code redemption (#47).
+    minRedeemLevel: 0,
     signHeaders: { "x-rpc-signgame": "hyg" },
   });
 });
