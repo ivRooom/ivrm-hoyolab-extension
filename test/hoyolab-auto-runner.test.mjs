@@ -300,6 +300,25 @@ test("Petit Planet codes redeem through the hyg Risk endpoint (#38)", async () =
   assert.equal(exchangeCalls(calls).length, 0);
 });
 
+test("Petit Planet codes redeem to a role below level 10 (#47)", async () => {
+  const { runner, data, calls } = makeHarness({
+    settings: {
+      enabled: true,
+      games: { genshin: false, starrail: false, zzz: false, petitplanet: true },
+    },
+    codesByGame: { genshin: [], hkrpg: [], nap: [], hyg: ["PLANETCODE"] },
+    rolesByBiz: {
+      hyg_global: [{ game_uid: "900000004", nickname: "探偵", level: 1 }],
+    },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.games.petitplanet.attempted, 1);
+  assert.equal(data.records.petitplanet.PLANETCODE.outcome, "success");
+  const exchanges = exchangeRiskCalls(calls);
+  assert.equal(exchanges.length, 1);
+  assert.match(exchanges[0], /uid=900000004/);
+});
+
 test("the code cycle skips the check-in-only Honkai Impact 3rd entirely (#41)", async () => {
   const { runner, data, calls } = makeHarness({
     settings: {

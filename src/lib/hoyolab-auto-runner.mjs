@@ -44,6 +44,7 @@ import {
   isCheckinDue,
   isFamilyConsumed,
   isUsableCachedRole,
+  minRedeemLevelFor,
   normalizeAutoSettings,
   parseHoyoCodesResponse,
   planRedeemAttempts,
@@ -259,12 +260,15 @@ export function createAutoRunner(deps) {
   // destination is picked by selectRedeemRole (#37): the previous
   // "first role in the first region" rule could send codes to a
   // low-level character on another server, which HoYoLAB rejects
-  // with -2011 (level insufficient). Returns null when the account
-  // has no character the codes can be sent to.
+  // with -2011 (level insufficient). The level gate is per game
+  // (minRedeemLevelFor): Petit Planet has none, so its roles are
+  // never filtered out by level (#47). Returns null when the
+  // account has no character the codes can be sent to.
   async function findRole(data, gameId) {
-    const cached = data.state.roles[gameId];
-    if (isUsableCachedRole(cached)) return cached;
     const game = AUTO_GAMES[gameId];
+    const minLevel = minRedeemLevelFor(game);
+    const cached = data.state.roles[gameId];
+    if (isUsableCachedRole(cached, minLevel)) return cached;
     const regions = await deps.fetchJson(
       `${ACCOUNT_REGIONS_URL}?game_biz=${game.gameBiz}`
     );
@@ -301,7 +305,7 @@ export function createAutoRunner(deps) {
         });
       }
     }
-    const selected = selectRedeemRole(candidates);
+    const selected = selectRedeemRole(candidates, minLevel);
     if (!selected) return null;
     const found = { ...selected, at: deps.now().getTime() };
     data.state.roles[gameId] = found;

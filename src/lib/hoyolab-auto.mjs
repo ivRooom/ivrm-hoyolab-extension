@@ -23,6 +23,13 @@
 // ----------------------------------------------------------------
 // Game table
 
+// Default level gate for redemption destinations: codes can only
+// be redeemed for a character at this level or above (the -2011
+// message states the requirement for Genshin). A game whose
+// exchange has no such requirement overrides the gate per game
+// through minRedeemLevel in AUTO_GAMES (Petit Planet sets 0, #47).
+export const MIN_REDEEM_LEVEL = 10;
+
 export const AUTO_GAME_IDS = [
   "genshin",
   "starrail",
@@ -42,6 +49,7 @@ export const AUTO_GAMES = {
       "https://public-operation-hk4e.hoyolab.com/common/apicdkey/api/webExchangeCdkeyHyl",
     signUrl: "https://sg-hk4e-api.hoyolab.com/event/sol/sign",
     actId: "e202102251931481",
+    minRedeemLevel: MIN_REDEEM_LEVEL,
   },
   starrail: {
     id: "starrail",
@@ -52,6 +60,7 @@ export const AUTO_GAMES = {
       "https://public-operation-hkrpg.hoyolab.com/common/apicdkey/api/webExchangeCdkeyHyl",
     signUrl: "https://sg-public-api.hoyolab.com/event/luna/os/sign",
     actId: "e202303301540311",
+    minRedeemLevel: MIN_REDEEM_LEVEL,
   },
   zzz: {
     id: "zzz",
@@ -62,6 +71,7 @@ export const AUTO_GAMES = {
       "https://public-operation-nap.hoyolab.com/common/apicdkey/api/webExchangeCdkeyHyl",
     signUrl: "https://sg-public-api.hoyolab.com/event/luna/zzz/os/sign",
     actId: "e202406031448091",
+    minRedeemLevel: MIN_REDEEM_LEVEL,
     // The ZZZ luna sign endpoint rejects requests without this
     // header (the other games' sign endpoints do not need it).
     signHeaders: { "x-rpc-signgame": "zzz" },
@@ -83,6 +93,14 @@ export const AUTO_GAMES = {
     // against genshin.py's implementation (see #38).
     signUrl: "https://sg-act-public-api.hoyolab.com/event/luna/hyg/os/sign",
     actId: "e202611201450041",
+    // No level gate (#47): Petit Planet's exchange has no known
+    // level requirement, and the level the binding API reports
+    // (player level or Luca tree level — which one is unverified)
+    // sits below 10 for typical accounts, so the shared gate used
+    // to filter out every role and surface as no_role. If a -2011
+    // answer ever comes back, the level_insufficient outcome
+    // handles it like the other games.
+    minRedeemLevel: 0,
     signHeaders: { "x-rpc-signgame": "hyg" },
   },
   honkai3rd: {
@@ -140,10 +158,6 @@ export const MAX_REDEEM_ATTEMPTS = 2;
 // same code can succeed once the destination role is fixed. It gets
 // a slightly larger retry budget than a plain failure, then stops.
 export const MAX_LEVEL_INSUFFICIENT_ATTEMPTS = 3;
-
-// Codes can only be redeemed for a character at this level or
-// above (the -2011 message states the requirement for Genshin).
-export const MIN_REDEEM_LEVEL = 10;
 
 export const AUTO_LOG_LIMIT = 100;
 
@@ -287,13 +301,21 @@ export function isRedeemableRecord(record) {
 //
 // The account API can return several characters for one game (one
 // per server region, sometimes more). Sending a code to a character
-// below MIN_REDEEM_LEVEL is rejected with -2011, so the destination
-// is chosen deliberately instead of "first role in the first
-// region": among the roles whose level is known to be high enough,
-// the highest level wins (ties keep the API's order). A role whose
-// level the API did not report is only a last resort, used when no
-// known-eligible role exists; a role known to be below the minimum
-// is never used.
+// below the game's level gate is rejected with -2011, so the
+// destination is chosen deliberately instead of "first role in the
+// first region": among the roles whose level is known to be high
+// enough, the highest level wins (ties keep the API's order). A
+// role whose level the API did not report is only a last resort,
+// used when no known-eligible role exists; a role known to be
+// below the minimum is never used.
+
+// The level gate for one game's redemption destination: the
+// game's own minRedeemLevel when its table entry sets one,
+// otherwise the default MIN_REDEEM_LEVEL. 0 disables the gate.
+export function minRedeemLevelFor(game) {
+  const level = Number(game?.minRedeemLevel);
+  return Number.isFinite(level) && level >= 0 ? level : MIN_REDEEM_LEVEL;
+}
 
 export function roleLevel(role) {
   if (role?.level === null || role?.level === undefined || role?.level === "") {
@@ -303,7 +325,7 @@ export function roleLevel(role) {
   return Number.isFinite(level) ? level : null;
 }
 
-export function selectRedeemRole(candidates) {
+export function selectRedeemRole(candidates, minLevel = MIN_REDEEM_LEVEL) {
   let best = null;
   let firstUnknown = null;
   for (const candidate of candidates ?? []) {
@@ -313,20 +335,23 @@ export function selectRedeemRole(candidates) {
       if (firstUnknown === null) firstUnknown = candidate;
       continue;
     }
-    if (level < MIN_REDEEM_LEVEL) continue;
+    if (level < minLevel) continue;
     if (best === null || level > roleLevel(best)) best = candidate;
   }
   return best ?? firstUnknown;
 }
 
 // A cached role is only reused when it carries a level that is
-// known to be high enough. Caches written before levels were
-// recorded (no level field) and caches of low-level roles are
-// stale: the caller must look the roles up again.
-export function isUsableCachedRole(cached) {
+// known to clear the game's gate. Caches written before levels
+// were recorded (no level field) and caches of low-level roles
+// are stale: the caller must look the roles up again. A game
+// without a gate (#47) reuses any cached role: its level,
+// reported or not, cannot disqualify it.
+export function isUsableCachedRole(cached, minLevel = MIN_REDEEM_LEVEL) {
   if (!cached?.uid || !cached?.region) return false;
+  if (minLevel <= 0) return true;
   const level = roleLevel(cached);
-  return level !== null && level >= MIN_REDEEM_LEVEL;
+  return level !== null && level >= minLevel;
 }
 
 // A family counts as consumed when any of its codes was claimed by
