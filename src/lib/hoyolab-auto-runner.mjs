@@ -38,6 +38,7 @@ import {
   applyRedeemResult,
   classifyExchangeResponse,
   classifySignResponse,
+  codeEnabledGameIds,
   describeFailureDetail,
   enabledGameIds,
   exchangeMethodFor,
@@ -107,8 +108,12 @@ export function createAutoRunner(deps) {
   }
 
   // Shared gate for both cycles. Returns a stop reason or null.
-  async function gate(data, { force }) {
-    if (enabledGameIds(data.settings).length === 0) return "disabled";
+  // The "disabled" check is per cycle (#52): the check-in cycle
+  // answers to settings.enabled, the code cycle to
+  // settings.codesEnabled, so gameIds carries the calling cycle's
+  // resolved list.
+  async function gate(data, { force, gameIds }) {
+    if (gameIds.length === 0) return "disabled";
     if (data.state.riskControl && !force) return "risk_control";
     if (force && data.state.riskControl) {
       // A manual run is the user's signal that they completed the
@@ -150,7 +155,10 @@ export function createAutoRunner(deps) {
   async function runCheckinCycle({ force = false, retry = false } = {}) {
     const data = await load();
     const summary = { ran: false, results: {} };
-    const stop = await gate(data, { force });
+    const stop = await gate(data, {
+      force,
+      gameIds: enabledGameIds(data.settings),
+    });
     if (stop) {
       summary.stopReason = stop;
       return summary;
@@ -385,7 +393,10 @@ export function createAutoRunner(deps) {
   async function runCodeCycle({ force = false } = {}) {
     const data = await load();
     const summary = { ran: false, games: {} };
-    const stop = await gate(data, { force });
+    const stop = await gate(data, {
+      force,
+      gameIds: codeEnabledGameIds(data.settings),
+    });
     if (stop) {
       summary.stopReason = stop;
       return summary;
@@ -394,7 +405,7 @@ export function createAutoRunner(deps) {
     data.state.lastCodeRunAt = deps.now().getTime();
     await deps.saveData({ state: data.state });
 
-    for (const gameId of enabledGameIds(data.settings)) {
+    for (const gameId of codeEnabledGameIds(data.settings)) {
       const game = AUTO_GAMES[gameId];
       // Check-in-only games (Honkai Impact 3rd, #41) have no web
       // redemption to run, so they simply do not appear in this

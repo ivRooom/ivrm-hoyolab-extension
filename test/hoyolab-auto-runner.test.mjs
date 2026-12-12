@@ -149,7 +149,44 @@ test("nothing runs while the master switch is off", async () => {
   assert.equal(checkin.ran, false);
   assert.equal(checkin.stopReason, "disabled");
   assert.equal(codes.ran, false);
+  assert.equal(codes.stopReason, "disabled");
   assert.equal(calls.fetch.length, 0);
+});
+
+test("the split switches gate the two cycles independently (#52)", async () => {
+  const games = {
+    genshin: true,
+    starrail: true,
+    zzz: true,
+    petitplanet: true,
+    honkai3rd: true,
+  };
+  const codesByGame = { genshin: ["CODE1"], hkrpg: [], nap: [], hyg: [] };
+
+  // Check-in on, code redemption off (the fresh-install defaults):
+  // the code cycle stops at the gate without any fetch, while the
+  // check-in cycle runs.
+  const checkinOnly = makeHarness({
+    settings: { enabled: true, codesEnabled: false, games },
+    codesByGame,
+  });
+  const codes = await checkinOnly.runner.runCodeCycle();
+  assert.equal(codes.ran, false);
+  assert.equal(codes.stopReason, "disabled");
+  assert.equal(checkinOnly.calls.fetch.length, 0);
+  const checkin = await checkinOnly.runner.runCheckinCycle();
+  assert.equal(checkin.ran, true);
+
+  // The mirror image: check-in off, code redemption on.
+  const codesOnly = makeHarness({
+    settings: { enabled: false, codesEnabled: true, games },
+    codesByGame,
+  });
+  const checkin2 = await codesOnly.runner.runCheckinCycle();
+  assert.equal(checkin2.ran, false);
+  assert.equal(checkin2.stopReason, "disabled");
+  const codes2 = await codesOnly.runner.runCodeCycle();
+  assert.equal(codes2.ran, true);
 });
 
 test("a missing session stops the run and is surfaced in state", async () => {

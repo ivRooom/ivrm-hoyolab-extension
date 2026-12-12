@@ -186,9 +186,17 @@ export const AUTO_STORAGE_KEYS = {
   log: "autoLog",
 };
 
+// Two master switches (#52): "enabled" gates the daily check-in
+// cycles (HoYoLAB and, through the same flag, Endfield) and
+// defaults ON, so a fresh install starts checking in without a
+// settings visit. "codesEnabled" gates the gift-code redemption
+// cycle only and keeps the historical default OFF. A saved value
+// always wins over these defaults — the defaults only describe
+// storage that was never written.
 export function defaultAutoSettings() {
   return {
-    enabled: false,
+    enabled: true,
+    codesEnabled: false,
     games: {
       genshin: true,
       starrail: true,
@@ -202,7 +210,17 @@ export function defaultAutoSettings() {
 export function normalizeAutoSettings(raw, gameSettings) {
   const settings = defaultAutoSettings();
   if (raw && typeof raw === "object") {
-    if (typeof raw.enabled === "boolean") settings.enabled = raw.enabled;
+    if (typeof raw.enabled === "boolean") {
+      settings.enabled = raw.enabled;
+      // Saves written before the split have no codesEnabled: the
+      // single switch drove both cycles, so it is the fallback
+      // here. An install that ran with automation on keeps code
+      // redemption on; one that had it off keeps both off.
+      settings.codesEnabled = raw.enabled;
+    }
+    if (typeof raw.codesEnabled === "boolean") {
+      settings.codesEnabled = raw.codesEnabled;
+    }
     if (raw.games && typeof raw.games === "object") {
       for (const id of AUTO_GAME_IDS) {
         if (typeof raw.games[id] === "boolean") {
@@ -230,8 +248,18 @@ export function normalizeAutoSettings(raw, gameSettings) {
   return settings;
 }
 
+// Games the check-in cycle should run for (master switch:
+// settings.enabled).
 export function enabledGameIds(settings) {
   if (!settings.enabled) return [];
+  return AUTO_GAME_IDS.filter((id) => settings.games[id]);
+}
+
+// Games the code-redemption cycle should run for (master switch:
+// settings.codesEnabled, #52). Same per-game switches, separate
+// master.
+export function codeEnabledGameIds(settings) {
+  if (!settings.codesEnabled) return [];
   return AUTO_GAME_IDS.filter((id) => settings.games[id]);
 }
 

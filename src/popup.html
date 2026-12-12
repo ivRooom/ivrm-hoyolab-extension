@@ -206,11 +206,16 @@
           <p class="hint">
             このブラウザの HoYoLAB / Skport
             ログインを使って、デイリーチェックインの受取と、HoYoLAB
-            の新しいギフトコードの交換（3時間ごと）を自動で行います。いずれも任意設定で、既定はオフです。
+            の新しいギフトコードの交換（3時間ごと）を自動で行います。チェックインは既定でオン、コード交換は既定でオフです。どちらも任意設定で、いつでも切り替えられます。
           </p>
           <label class="toggle-row master-toggle">
-            <span class="tname">自動チェックイン・コード交換を使う</span>
+            <span class="tname">自動チェックインを使う</span>
             <input id="auto-enabled" type="checkbox" class="switch-input" />
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <label class="toggle-row master-toggle">
+            <span class="tname">ギフトコードの自動交換を使う</span>
+            <input id="auto-codes-enabled" type="checkbox" class="switch-input" />
             <span class="switch" aria-hidden="true"></span>
           </label>
           <p class="hint">
