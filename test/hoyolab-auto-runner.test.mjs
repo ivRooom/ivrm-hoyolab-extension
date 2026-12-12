@@ -85,9 +85,17 @@ function makeHarness(options = {}) {
       url.includes("webExchangeCdkeyHyl") ||
       url.includes("webExchangeCdkeyRisk")
     ) {
-      const code = new URL(url).searchParams.get("cdkey");
+      // GET exchanges carry the code on the query string; the
+      // POST (Risk) form carries it in the JSON body (#49).
+      const code =
+        new URL(url).searchParams.get("cdkey") ?? fetchOptions.body?.cdkey;
       const result = exchangeResults[code] ?? { retcode: 0, message: "OK", data: {} };
       if (result instanceof Error) throw result;
+      // A {status, body} pair stands in for a raw answer (a
+      // non-JSON error page, an HTTP error status, ...).
+      if (typeof result.status === "number" && "body" in result) {
+        return result;
+      }
       return { status: 200, body: result };
     }
     if (url.includes("/sign")) {
@@ -291,12 +299,31 @@ test("Petit Planet codes redeem through the hyg Risk endpoint (#38)", async () =
   assert.equal(data.records.petitplanet.PLANETCODE.outcome, "success");
   const exchanges = exchangeRiskCalls(calls);
   assert.equal(exchanges.length, 1);
-  assert.match(
+  // The Risk form posts to the bare endpoint — no query string —
+  // with the fields the reference clients send in the JSON body
+  // (genshin.py's redeem_code, #49).
+  assert.equal(
     exchanges[0],
-    /^https:\/\/hyg-sdk-os\.hoyoverse\.com\/common\/apicdkey\/api\/webExchangeCdkeyRisk\?/
+    "https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk"
   );
-  assert.match(exchanges[0], /game_biz=hyg_global/);
-  assert.match(exchanges[0], /uid=900000004/);
+  const request = calls.requests.find(({ url }) =>
+    url.includes("webExchangeCdkeyRisk")
+  );
+  assert.equal(request.options.method, "POST");
+  assert.equal(request.options.body.game_biz, "hyg_global");
+  assert.equal(request.options.body.cdkey, "PLANETCODE");
+  assert.equal(request.options.body.uid, 900000004);
+  assert.equal(request.options.body.region, "os_asia");
+  assert.equal(request.options.body.lang, "ja");
+  assert.equal(request.options.body.platform, "4");
+  assert.equal(
+    request.options.body.t,
+    Math.floor(NOW.getTime() / 1000)
+  );
+  assert.match(
+    request.options.body.device_uuid,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  );
   assert.equal(exchangeCalls(calls).length, 0);
 });
 
@@ -316,7 +343,10 @@ test("Petit Planet codes redeem to a role below level 10 (#47)", async () => {
   assert.equal(data.records.petitplanet.PLANETCODE.outcome, "success");
   const exchanges = exchangeRiskCalls(calls);
   assert.equal(exchanges.length, 1);
-  assert.match(exchanges[0], /uid=900000004/);
+  const request = calls.requests.find(({ url }) =>
+    url.includes("webExchangeCdkeyRisk")
+  );
+  assert.equal(request.options.body.uid, 900000004);
 });
 
 test("the code cycle skips the check-in-only Honkai Impact 3rd entirely (#41)", async () => {
@@ -372,6 +402,68 @@ test("an unknown failure is retried once on the next cycle, then left", async ()
 
   const third = await runner.runCodeCycle();
   assert.equal(third.games.genshin.attempted, 0);
+});
+
+test("a transport failure spends no redemption attempt (#49)", async () => {
+  const { runner, data } = makeHarness({
+    settings: {
+      enabled: true,
+      games: { genshin: false, starrail: false, zzz: false, petitplanet: true },
+    },
+    codesByGame: { genshin: [], hkrpg: [], nap: [], hyg: ["PLANETCODE"] },
+    exchangeResults: { PLANETCODE: new Error("network down") },
+  });
+  await runner.runCodeCycle();
+  assert.equal(data.records.petitplanet.PLANETCODE.outcome, "failed");
+  assert.equal(data.records.petitplanet.PLANETCODE.attempts, 0);
+
+  // The budget is untouched, so the code is planned again on
+  // every following cycle instead of being stranded.
+  const second = await runner.runCodeCycle();
+  assert.equal(second.games.petitplanet.attempted, 1);
+  const third = await runner.runCodeCycle();
+  assert.equal(third.games.petitplanet.attempted, 1);
+  assert.equal(data.records.petitplanet.PLANETCODE.attempts, 0);
+});
+
+test("a non-JSON exchange answer logs its HTTP status and spends no attempt (#49)", async () => {
+  const { runner, data } = makeHarness({
+    settings: {
+      enabled: true,
+      games: { genshin: false, starrail: false, zzz: false, petitplanet: true },
+    },
+    codesByGame: { genshin: [], hkrpg: [], nap: [], hyg: ["PLANETCODE"] },
+    exchangeResults: { PLANETCODE: { status: 405, body: null } },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.games.petitplanet.outcomes.PLANETCODE, "failed");
+  assert.equal(data.records.petitplanet.PLANETCODE.attempts, 0);
+  const entry = data.log.find(
+    (logEntry) => logEntry.kind === "redeem" && logEntry.code === "PLANETCODE"
+  );
+  assert.equal(entry.detail, "HTTP 405");
+});
+
+test("a Petit Planet verification demand latches as risk control (#49)", async () => {
+  const { runner, data } = makeHarness({
+    settings: {
+      enabled: true,
+      games: { genshin: false, starrail: false, zzz: false, petitplanet: true },
+    },
+    codesByGame: { genshin: [], hkrpg: [], nap: [], hyg: ["PLANETCODE"] },
+    exchangeResults: {
+      PLANETCODE: {
+        retcode: 0,
+        message: "OK",
+        data: { gee_test_param: { should_pop_verify: true } },
+      },
+    },
+  });
+  const summary = await runner.runCodeCycle();
+  assert.equal(summary.stopReason, "risk_control");
+  assert.equal(data.state.riskControl.game, "petitplanet");
+  // Not a success: the code is not recorded as redeemed.
+  assert.equal(data.records.petitplanet?.PLANETCODE, undefined);
 });
 
 test("a failed redemption logs the detail, outcomes stay plain strings", async () => {

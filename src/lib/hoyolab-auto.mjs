@@ -88,6 +88,13 @@ export const AUTO_GAMES = {
     // *://*.hoyoverse.com/* host permission already covers it.
     exchangeUrl:
       "https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk",
+    // The Risk endpoint takes a POST with a JSON body, not the
+    // GET + query the Hyl endpoints take: genshin.py's
+    // redeem_code posts for Petit Planet, and the JS reference
+    // clients post the same endpoint the same way. Sending the
+    // shared GET form earned a non-JSON answer, which surfaced
+    // as an empty-detail "failed" (#49).
+    exchangeMethod: "POST",
     // The sign host is sg-act-public-api (not sg-public-api) and
     // the signgame header is required, like ZZZ. Values verified
     // against genshin.py's implementation (see #38).
@@ -136,6 +143,14 @@ export function supportsCodeRedemption(game) {
     typeof game?.codesGame === "string" &&
     typeof game?.exchangeUrl === "string"
   );
+}
+
+// How a game's exchange endpoint takes the redemption request:
+// "GET" with the parameters on the query string (the default —
+// the webExchangeCdkeyHyl form the first three games use), or
+// "POST" with a JSON body (the webExchangeCdkeyRisk form).
+export function exchangeMethodFor(game) {
+  return game?.exchangeMethod === "POST" ? "POST" : "GET";
 }
 
 export const HOYO_CODES_API_URL = "https://hoyo-codes.seria.moe/codes";
@@ -273,6 +288,9 @@ export function familyKeyFor(gameId, code) {
 // retried while attempts remain. Records written by older builds
 // with outcome "level_insufficient" become redeemable again through
 // this classification alone; the stored shape does not change.
+// A "failed" recorded for an attempt the server never answered
+// does not raise attempts (see applyRedeemResult), so transport
+// failures alone can never exhaust the budget (#49).
 
 export const TERMINAL_REDEEM_OUTCOMES = new Set([
   "success",
@@ -395,14 +413,32 @@ export function planRedeemAttempts(gameId, codes, records) {
 // On a claim (success / already_used) for a family code, every
 // sibling in `knownCodes` that has no terminal record yet is marked
 // family_blocked, so later cycles never spend attempts on them.
-export function applyRedeemResult(records, gameId, code, outcome, at, knownCodes = []) {
+//
+// options.countAttempt === false records the result without
+// spending from the retry budget. The runner passes it for exactly
+// one case: an attempt the server never answered (no JSON answer,
+// no retcode — a transport-level failure, #49). Such a failure
+// says nothing about the code itself, and burning the budget on
+// it would strand a valid code once the request form is fixed.
+// Every answer that carried a retcode counts exactly as before.
+export function applyRedeemResult(
+  records,
+  gameId,
+  code,
+  outcome,
+  at,
+  knownCodes = [],
+  options = {}
+) {
   const next = { ...(records ?? {}) };
   const forGame = { ...(next[gameId] ?? {}) };
   const previous = forGame[code];
+  const countsAttempt =
+    outcome !== "family_blocked" && options.countAttempt !== false;
   forGame[code] = {
     outcome,
     at,
-    attempts: (previous?.attempts ?? 0) + (outcome === "family_blocked" ? 0 : 1),
+    attempts: (previous?.attempts ?? 0) + (countsAttempt ? 1 : 0),
   };
   if (outcome === "success" || outcome === "already_used") {
     const familyKey = familyKeyFor(gameId, code);
@@ -441,8 +477,9 @@ export function countSuccessfulRedeems(records, monthKey = null) {
 // Both HoYoLAB APIs answer JSON with a numeric retcode and a
 // message. Risk control (the puzzle verification) has no single
 // documented retcode; it is recognized by the verification payload
-// (gt / challenge fields) or by the message, which is the same
-// signal the reference tools key on.
+// (gt / challenge fields, or the Risk endpoint's gee_test_param)
+// or by the message, which is the same signal the reference
+// tools key on.
 
 function hasRiskControlSignal(body) {
   const data = body?.data;
@@ -452,6 +489,19 @@ function hasRiskControlSignal(body) {
       return true;
     }
     if (data.is_risk === true) return true;
+    // The Risk endpoint (Petit Planet) asks for the verification
+    // through this field instead of gt / challenge, and can send
+    // it together with retcode 0 (the reference clients check it
+    // after the retcode). Without this check the answer would be
+    // misread as a success (#49).
+    const geeTest = data.gee_test_param;
+    if (
+      geeTest &&
+      typeof geeTest === "object" &&
+      geeTest.should_pop_verify === true
+    ) {
+      return true;
+    }
   }
   const message = typeof body?.message === "string" ? body.message : "";
   return /risk|captcha|geetest|verification/i.test(message);
