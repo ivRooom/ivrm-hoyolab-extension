@@ -55,6 +55,12 @@ import {
   isAuthExpired,
   normalizeAuthState,
 } from "./lib/session-resilience.mjs";
+import {
+  RIOT_AUTH_COOKIE_URL,
+  buildRiotCookieString,
+  describeRiotSealOutcome,
+  formatRiotSealPayload,
+} from "./lib/riot-store.mjs";
 
 const SKPORT_STATE_KEY = "skportState";
 
@@ -339,6 +345,97 @@ async function refreshLinkState() {
 
 refreshSessionStatus();
 refreshLinkState();
+
+// ---------------------------------------------------------------
+// VALORANT store link (development build only, ivrm-web #2466).
+// Reads the Riot auth cookies of this browser profile, seals the
+// serialized string with the developer's public key (libsodium
+// sealed box, vendored under lib/vendor and loaded by popup.html
+// as window.sodium), and puts only the ciphertext on the
+// clipboard / into the output box for the member to paste into
+// the chat. The plaintext cookie string is never shown, stored,
+// logged, or sent anywhere.
+//
+// The public key comes from ./riot-seal-config.js, which is
+// gitignored and exists only in the packaged development build
+// (see riot-seal-config.example.js). Without it the button stays
+// disabled and the section explains why.
+
+const riotSealButton = document.getElementById("riot-seal-button");
+const riotSealOutput = document.getElementById("riot-seal-output");
+const riotSealStatus = document.getElementById("riot-seal-status");
+let riotSealPublicKey = null;
+
+async function initRiotSeal() {
+  try {
+    const config = await import("./riot-seal-config.js");
+    const key = config.RIOT_SEAL_PUBLIC_KEY;
+    if (typeof key === "string" && key.trim() !== "") {
+      riotSealPublicKey = key.trim();
+    }
+  } catch {
+    riotSealPublicKey = null;
+  }
+  if (!riotSealPublicKey) {
+    riotSealButton.disabled = true;
+    const described = describeRiotSealOutcome("not-configured");
+    setStatus(riotSealStatus, described.message, "ng");
+  }
+}
+
+riotSealButton.addEventListener("click", async () => {
+  if (!riotSealPublicKey) {
+    const described = describeRiotSealOutcome("not-configured");
+    setStatus(riotSealStatus, described.message, "ng");
+    return;
+  }
+  riotSealButton.disabled = true;
+  setStatus(riotSealStatus, "暗号化しています…", null);
+  try {
+    const cookies = await chrome.cookies.getAll({
+      url: RIOT_AUTH_COOKIE_URL,
+    });
+    const cookieString = buildRiotCookieString(cookies);
+    if (!cookieString) {
+      const described = describeRiotSealOutcome("no-session");
+      setStatus(riotSealStatus, described.message, "ng");
+      return;
+    }
+    const sodium = window.sodium;
+    await sodium.ready;
+    const publicKey = sodium.from_base64(
+      riotSealPublicKey,
+      sodium.base64_variants.URLSAFE_NO_PADDING
+    );
+    const sealed = sodium.crypto_box_seal(
+      sodium.from_string(cookieString),
+      publicKey
+    );
+    const payload = formatRiotSealPayload(
+      sodium.to_base64(sealed, sodium.base64_variants.URLSAFE_NO_PADDING)
+    );
+    riotSealOutput.value = payload;
+    riotSealOutput.hidden = false;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(payload);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    const described = describeRiotSealOutcome(
+      copied ? "sealed-copied" : "sealed-manual"
+    );
+    setStatus(riotSealStatus, described.message, "ok");
+  } catch {
+    const described = describeRiotSealOutcome("failed");
+    setStatus(riotSealStatus, described.message, "ng");
+  } finally {
+    riotSealButton.disabled = false;
+  }
+});
+
+void initRiotSeal();
 
 // ---------------------------------------------------------------
 // Current status (link summary). When the pairing exchange issued
