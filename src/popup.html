@@ -132,6 +132,26 @@
         </section>
 
         <section>
+          <div class="section-label">VALORANT ストア連携（開発用）</div>
+          <button id="riot-seal-button" type="button" class="btn-secondary">
+            VALORANT ストア連携（開発用）
+          </button>
+          <p class="btn-note">
+            Riot にログイン中なら、ストア連携用のデータを暗号化して取り出します。平文の
+            Cookie は表示も送信もされません
+          </p>
+          <textarea
+            id="riot-seal-output"
+            rows="4"
+            readonly
+            hidden
+            spellcheck="false"
+            aria-label="暗号化済みの連携データ"
+          ></textarea>
+          <p id="riot-seal-status" class="status" role="status"></p>
+        </section>
+
+        <section>
           <div class="section-label">自動チェックイン・コード交換</div>
           <p id="auto-status" class="status">状態を読み込んでいます…</p>
           <p id="auto-counts" class="hint"></p>
@@ -234,6 +254,8 @@
         <span id="footer-version"></span>
       </footer>
     </div>
+    <script src="lib/vendor/libsodium.js"></script>
+    <script src="lib/vendor/libsodium-wrappers.js"></script>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

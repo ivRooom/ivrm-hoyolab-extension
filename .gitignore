@@ -2,3 +2,6 @@ node_modules/
 dist/
 *.zip
 .DS_Store
+# Development-build only: carries the real sealed-box public key
+# for the VALORANT store link (see src/riot-seal-config.example.js)
+src/riot-seal-config.js
