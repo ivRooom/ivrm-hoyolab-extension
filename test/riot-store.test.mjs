@@ -90,6 +90,27 @@ test("manifest CSP lets the vendored libsodium wasm build initialize", async () 
   assert.ok(pages.includes("script-src 'self' 'wasm-unsafe-eval'"));
 });
 
+test("popup links to the Riot account page for signing in", async () => {
+  // Without a Riot session the seal stops at "no-session", so the
+  // section itself must carry the way in. account.riotgames.com is
+  // Riot's official account page: signed-out visitors land on the
+  // sign-in flow (authentication itself runs on
+  // authenticate.riotgames.com). Pin the URL so the link cannot
+  // silently drift to a look-alike host.
+  const html = await readFile(
+    new URL("../src/popup.html", import.meta.url),
+    "utf8"
+  );
+  const buttonAt = html.indexOf('id="riot-seal-button"');
+  assert.ok(buttonAt > 0);
+  const section = html.slice(
+    html.lastIndexOf("<section", buttonAt),
+    html.indexOf("</section>", buttonAt)
+  );
+  assert.ok(section.includes('href="https://account.riotgames.com/"'));
+  assert.ok(section.includes('target="_blank"'));
+});
+
 test("outcome messages never look like credential material", () => {
   for (const outcome of [
     "sealed-copied",
