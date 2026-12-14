@@ -427,7 +427,12 @@ riotSealButton.addEventListener("click", async () => {
       copied ? "sealed-copied" : "sealed-manual"
     );
     setStatus(riotSealStatus, described.message, "ok");
-  } catch {
+  } catch (error) {
+    // Keep the failure diagnosable: the generic status line alone
+    // hid a broken libsodium load (v0.4.13) behind the same wording
+    // as a transient error. The error object never carries cookie
+    // values, so it is safe to log in full.
+    console.error("riot-seal: failed to seal the Riot cookies", error);
     const described = describeRiotSealOutcome("failed");
     setStatus(riotSealStatus, described.message, "ng");
   } finally {

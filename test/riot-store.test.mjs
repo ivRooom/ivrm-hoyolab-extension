@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   RIOT_SEAL_PAYLOAD_PREFIX,
@@ -71,6 +72,22 @@ test("the payload carries the versioned prefix", () => {
     formatRiotSealPayload("abc_DEF-123"),
     `${RIOT_SEAL_PAYLOAD_PREFIX}abc_DEF-123`
   );
+});
+
+test("manifest CSP lets the vendored libsodium wasm build initialize", async () => {
+  // The vendored libsodium.js is the wasm-first build. Under the
+  // MV3 default CSP (script-src 'self') WebAssembly compilation is
+  // blocked, the build aborts into its asm.js fallback, and that
+  // fallback replaces the libsodium module object — deleting the
+  // `ready` promise libsodium-wrappers.js reads at load time, so
+  // window.sodium never appears and sealing always fails. The
+  // extension_pages CSP must therefore allow 'wasm-unsafe-eval'.
+  const manifest = JSON.parse(
+    await readFile(new URL("../manifest.json", import.meta.url), "utf8")
+  );
+  const pages = manifest.content_security_policy?.extension_pages;
+  assert.equal(typeof pages, "string");
+  assert.ok(pages.includes("script-src 'self' 'wasm-unsafe-eval'"));
 });
 
 test("outcome messages never look like credential material", () => {
