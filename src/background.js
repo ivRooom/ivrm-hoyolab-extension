@@ -4,8 +4,8 @@
 //
 // This file is only the chrome.* wiring. All decisions live in
 // lib/hoyolab-auto.mjs, lib/hoyolab-auto-runner.mjs,
-// lib/game-settings.mjs, lib/skport.mjs and lib/skport-runner.mjs,
-// which are unit-tested with plain node.
+// lib/game-settings.mjs, lib/skport.mjs, lib/skport-runner.mjs and
+// lib/gacha-import.mjs, which are unit-tested with plain node.
 //
 // The HoYoLAB requests are made with credentials: "include", so
 // the browser attaches the HoYoLAB session it is already signed
@@ -18,8 +18,11 @@
 // hoyo-codes API.
 
 import {
+  ACCOUNT_REGIONS_URL,
+  ACCOUNT_ROLES_URL,
   AUTO_STORAGE_KEYS,
   appendAutoLog,
+  classifySignResponse,
   nextCheckinAlarmTime,
 } from "./lib/hoyolab-auto.mjs";
 import {
@@ -32,7 +35,20 @@ import {
   parseAutoLinkTokenMessage,
 } from "./lib/auto-link.mjs";
 import { createAutoRunner } from "./lib/hoyolab-auto-runner.mjs";
-import { buildHoyolabCookieString } from "./lib/hoyolab-cookie.mjs";
+import {
+  buildHoyolabCookieString,
+  selectHoyolabSessionCookies,
+} from "./lib/hoyolab-cookie.mjs";
+import {
+  GACHA_IMPORT_GAMES,
+  GACHA_IMPORT_MESSAGE_TYPE,
+  GEN_AUTHKEY_URL,
+  buildGenAuthKeyBody,
+  buildPortalGachaUrl,
+  parseGachaImportMessage,
+  parseGenAuthKeyResponse,
+  selectGachaImportRole,
+} from "./lib/gacha-import.mjs";
 import { GAME_SETTINGS_KEY } from "./lib/game-settings.mjs";
 import {
   computeSkportSign,
@@ -45,6 +61,7 @@ import {
   AUTH_STATE_KEY,
   CHECKIN_RETRY_INTERVAL_MINUTES,
   anyAuthExpired,
+  isAuthOutcome,
   markAuthNotified,
   normalizeAuthState,
   pendingAuthNotifications,
@@ -555,6 +572,82 @@ async function handleAutoLinkToken(pairingToken) {
 }
 
 // ---------------------------------------------------------------
+// Gacha history import (#57)
+//
+// Issues a fresh authkey from the browser's live session and opens
+// the portal's gacha panel with it in the URL fragment (the portal
+// side is ivrm-web #2300 / #2842). The key exists only in this
+// function's local scope and in the opened tab's fragment: it is
+// never stored, logged, or returned to the popup.
+//
+// The issuance endpoint lives on hoyoverse.com and fetch cannot set
+// a Cookie header, so the browser has to attach cookie_token_v2 via
+// credentials: "include" — which only works when the token sits in
+// the hoyoverse.com jar. Its presence is checked first (names and
+// presence only; the values are never read for this flow) so a
+// missing token surfaces as "log in again" instead of a bare -100.
+async function handleGachaImport(gameId) {
+  const game = GACHA_IMPORT_GAMES[gameId];
+  if (!game) return { ok: false, reason: "unsupported" };
+  let jar = [];
+  try {
+    jar = await chrome.cookies.getAll({ domain: "hoyoverse.com" });
+  } catch {
+    jar = [];
+  }
+  const selected = selectHoyolabSessionCookies(jar);
+  if (!selected.has("cookie_token_v2")) {
+    return { ok: false, reason: "no_session" };
+  }
+  const regions = await fetchJson(
+    `${ACCOUNT_REGIONS_URL}?game_biz=${game.gameBiz}`
+  );
+  if (isAuthOutcome(classifySignResponse(regions.status, regions.body))) {
+    return { ok: false, reason: "credential_expired" };
+  }
+  const regionList = regions.body?.data?.list;
+  if (regions.status !== 200 || !Array.isArray(regionList)) {
+    return { ok: false, reason: "failed" };
+  }
+  const candidates = [];
+  for (const entry of regionList) {
+    if (!entry?.region) continue;
+    const roles = await fetchJson(
+      `${ACCOUNT_ROLES_URL}?game_biz=${game.gameBiz}&region=${entry.region}`
+    );
+    if (isAuthOutcome(classifySignResponse(roles.status, roles.body))) {
+      return { ok: false, reason: "credential_expired" };
+    }
+    const roleList = roles.body?.data?.list;
+    if (!Array.isArray(roleList)) continue;
+    for (const role of roleList) {
+      if (!role?.game_uid) continue;
+      candidates.push({
+        uid: String(role.game_uid),
+        region: entry.region,
+        level: role.level,
+      });
+    }
+  }
+  const role = selectGachaImportRole(candidates);
+  if (!role) return { ok: false, reason: "no_role" };
+  const issued = await fetchJson(GEN_AUTHKEY_URL, {
+    method: "POST",
+    body: buildGenAuthKeyBody(game, role),
+  });
+  const parsed = parseGenAuthKeyResponse(issued.status, issued.body);
+  if (parsed.kind === "credential_expired") {
+    return { ok: false, reason: "credential_expired" };
+  }
+  if (parsed.kind === "no_role") return { ok: false, reason: "no_role" };
+  if (parsed.kind !== "ok") return { ok: false, reason: "failed" };
+  const url = buildPortalGachaUrl(gameId, parsed.authkey);
+  if (!url) return { ok: false, reason: "failed" };
+  await chrome.tabs.create({ url });
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------
 // popup messages
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -590,6 +683,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })
       .then((summary) => sendResponse({ ok: true, summary }))
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message?.type === GACHA_IMPORT_MESSAGE_TYPE) {
+    const parsed = parseGachaImportMessage(message);
+    if (!parsed) {
+      sendResponse({ ok: false, reason: "unsupported" });
+      return false;
+    }
+    handleGachaImport(parsed.gameId)
+      .then((result) => sendResponse(result))
+      .catch(() => sendResponse({ ok: false, reason: "failed" }));
     return true;
   }
   if (message?.type === "skport:refreshSanity") {
