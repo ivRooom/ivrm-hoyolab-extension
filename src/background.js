@@ -33,6 +33,19 @@ import {
 } from "./lib/auto-link.mjs";
 import { createAutoRunner } from "./lib/hoyolab-auto-runner.mjs";
 import { buildHoyolabCookieString } from "./lib/hoyolab-cookie.mjs";
+import {
+  RIOT_LINK_MESSAGE_TYPE,
+  RIOT_LINK_RECORD_KEY,
+  buildRiotLinkLogEntry,
+  buildRiotLinkRecord,
+  createRiotLinkHandler,
+  isRiotLinkPageUrl,
+  parseRiotLinkTokenMessage,
+} from "./lib/riot-link.mjs";
+import {
+  RIOT_AUTH_COOKIE_URL,
+  buildRiotCookieString,
+} from "./lib/riot-store.mjs";
 import { GAME_SETTINGS_KEY } from "./lib/game-settings.mjs";
 import {
   computeSkportSign,
@@ -555,9 +568,75 @@ async function handleAutoLinkToken(pairingToken) {
 }
 
 // ---------------------------------------------------------------
+// VALORANT store link token hand-off (ivrm-web #2841 / S10-8)
+//
+// The content script on the portal's VALORANT page forwards the
+// pairing token the page minted after the member's consent click.
+// The exchange reads the Riot cookies at that moment — the same
+// read the development seal flow performs — and posts them with
+// the token; the plaintext string never leaves this handler's
+// scope. The result lands in the execution log either way, and
+// the popup's code entry stays available as the fallback.
+
+// The Riot session read: only cookies that would be sent to the
+// auth host, serialized by the shared helper (null without ssid).
+async function readRiotCookieString() {
+  try {
+    const cookies = await chrome.cookies.getAll({
+      url: RIOT_AUTH_COOKIE_URL,
+    });
+    return buildRiotCookieString(cookies);
+  } catch {
+    return null;
+  }
+}
+
+const riotLinkHandler = createRiotLinkHandler({
+  fetchJson,
+  getCookieString: readRiotCookieString,
+  now: () => Date.now(),
+});
+
+async function handleRiotLinkToken(pairingToken) {
+  const result = await riotLinkHandler(pairingToken);
+  try {
+    const stored = await chrome.storage.local.get([AUTO_STORAGE_KEYS.log]);
+    await chrome.storage.local.set({
+      [AUTO_STORAGE_KEYS.log]: appendAutoLog(
+        stored[AUTO_STORAGE_KEYS.log],
+        buildRiotLinkLogEntry(result, Date.now())
+      ),
+    });
+    const record = buildRiotLinkRecord(result);
+    if (record) {
+      await chrome.storage.local.set({ [RIOT_LINK_RECORD_KEY]: record });
+    }
+  } catch {
+    // Persistence is best-effort: the exchange itself already
+    // happened server-side, and re-linking repairs the record.
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------
 // popup messages
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === RIOT_LINK_MESSAGE_TYPE) {
+    // Only the VALORANT page's tab may hand over a token, and the
+    // token is shape-checked again here (lib/riot-link).
+    const parsed = parseRiotLinkTokenMessage(message);
+    if (!parsed || !isRiotLinkPageUrl(sender?.tab?.url)) {
+      sendResponse({ ok: false });
+      return false;
+    }
+    handleRiotLinkToken(parsed.pairingToken)
+      .then((result) =>
+        sendResponse({ ok: result.ok, message: result.message })
+      )
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
   if (message?.type === AUTO_LINK_MESSAGE_TYPE) {
     // Only the link page's tab may hand over a token, and the
     // token is shape-checked again here (lib/auto-link).

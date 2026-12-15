@@ -132,6 +132,41 @@
         </section>
 
         <section>
+          <div class="section-label">VALORANT ストア連携</div>
+          <button id="riot-link-open" type="button" class="btn-primary">
+            ポータルで連携する
+          </button>
+          <p class="btn-note">
+            ポータルの VALORANT ページを開き、「このブラウザの拡張機能で連携する」を押すと、この拡張が Riot の Cookie を読み取って自動で連携します。平文の Cookie は表示も保存もされません
+          </p>
+          <p id="riot-link-state" class="status"></p>
+          <button
+            id="riot-code-toggle"
+            type="button"
+            class="fallback"
+            aria-expanded="false"
+            aria-controls="riot-code-box"
+          >
+            <span>ペアリングコードで連携</span><span class="chev">›</span>
+          </button>
+          <div id="riot-code-box" hidden>
+            <p class="hint">
+              ポータルの VALORANT ページで発行したペアリングコードを貼ってください。コードは10分で期限切れになります。
+            </p>
+            <textarea
+              id="riot-pairing-token"
+              rows="3"
+              spellcheck="false"
+              placeholder="ペアリングコードを貼り付け"
+            ></textarea>
+            <button id="riot-link-button" type="button" class="btn-secondary">
+              ペアリングコードで連携する
+            </button>
+          </div>
+          <p id="riot-link-result" class="status" role="status"></p>
+        </section>
+
+        <section>
           <div class="section-label">VALORANT ストア連携（開発用）</div>
           <button id="riot-seal-button" type="button" class="btn-secondary">
             VALORANT ストア連携（開発用）

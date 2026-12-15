@@ -246,5 +246,10 @@ test("content script and manifest stay pinned to the bridge contract", async () 
       matches: ["https://member.ivrm.jp/profile/hoyolab-link*"],
       run_at: "document_idle",
     },
+    {
+      js: ["src/riot-link-content.js"],
+      matches: ["https://member.ivrm.jp/games/valorant*"],
+      run_at: "document_idle",
+    },
   ]);
 });
