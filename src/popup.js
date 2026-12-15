@@ -66,6 +66,14 @@ import {
   GACHA_IMPORT_MESSAGE_TYPE,
   describeGachaImportResult,
 } from "./lib/gacha-import.mjs";
+import {
+  RIOT_LINK_PAGE_URL,
+  RIOT_LINK_RECORD_KEY,
+  RIOT_PAIRING_EXCHANGE_URL,
+  describeRiotExchangeResult,
+  extractRiotId,
+  parseRiotLinkRecord,
+} from "./lib/riot-link.mjs";
 
 const SKPORT_STATE_KEY = "skportState";
 
@@ -473,6 +481,129 @@ riotSealButton.addEventListener("click", async () => {
 });
 
 void initRiotSeal();
+
+// ---------------------------------------------------------------
+// VALORANT store auto-link (ivrm-web #2841 / S10-8). The primary
+// button opens the portal's VALORANT page; the member confirms
+// there, the page hands the minted pairing token to the
+// extension's content script, and the background runs the
+// exchange — this popup only has to open the page. The result is
+// visible here on the next open (link state + execution log).
+// The code entry below is the fallback for the same token: the
+// member pastes the code the page shows, and this popup runs the
+// exchange itself, reading the Riot cookies at press time. The
+// plaintext cookie string is never shown, stored, or logged in
+// either flow.
+
+const riotLinkOpen = document.getElementById("riot-link-open");
+const riotLinkState = document.getElementById("riot-link-state");
+const riotLinkResult = document.getElementById("riot-link-result");
+const riotTokenInput = document.getElementById("riot-pairing-token");
+const riotLinkButton = document.getElementById("riot-link-button");
+
+riotLinkOpen.addEventListener("click", () => {
+  void chrome.tabs.create({ url: RIOT_LINK_PAGE_URL });
+});
+
+const riotCodeToggle = document.getElementById("riot-code-toggle");
+const riotCodeBox = document.getElementById("riot-code-box");
+wireCollapsible(riotCodeToggle, riotCodeBox);
+
+async function readRiotCookieString() {
+  const cookies = await chrome.cookies.getAll({
+    url: RIOT_AUTH_COOKIE_URL,
+  });
+  return buildRiotCookieString(cookies);
+}
+
+riotLinkButton.addEventListener("click", async () => {
+  const pairingToken = riotTokenInput.value.trim();
+  if (!isPairingTokenShape(pairingToken)) {
+    setStatus(
+      riotLinkResult,
+      "ペアリングコードの形が違います。ポータルで発行したコードをそのまま貼ってください。",
+      "ng"
+    );
+    return;
+  }
+  riotLinkButton.disabled = true;
+  setStatus(riotLinkResult, "連携しています…", null);
+  try {
+    const cookie = await readRiotCookieString();
+    if (!cookie) {
+      setStatus(
+        riotLinkResult,
+        "Riot のログイン（ssid）が検出できません。Riot にログインしてからお試しください。",
+        "ng"
+      );
+      return;
+    }
+    const response = await fetch(RIOT_PAIRING_EXCHANGE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pairingToken, cookie }),
+    });
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    const described = describeRiotExchangeResult(response.status, body);
+    setStatus(riotLinkResult, described.message, described.ok ? "ok" : "ng");
+    if (described.ok) {
+      riotTokenInput.value = "";
+      const record = {
+        linkedAt: Date.now(),
+        riotId: extractRiotId(response.status, body),
+      };
+      try {
+        await chrome.storage.local.set({ [RIOT_LINK_RECORD_KEY]: record });
+      } catch {
+        // Non-fatal: the link itself already succeeded.
+      }
+      renderRiotLinkState(record);
+    }
+  } catch {
+    setStatus(
+      riotLinkResult,
+      "通信できませんでした。ネットワークを確認してもう一度お試しください。",
+      "ng"
+    );
+  } finally {
+    riotLinkButton.disabled = false;
+  }
+});
+
+// Shows when this browser last linked the store, and which Riot
+// ID it bound. Uses the shared JST formatter declared with the
+// automation section below; it only runs after the popup has
+// fully loaded (the storage read is async).
+function renderRiotLinkState(record) {
+  const parsed = parseRiotLinkRecord(record);
+  if (parsed) {
+    const who = parsed.riotId ? `${parsed.riotId}・` : "";
+    setStatus(
+      riotLinkState,
+      `VALORANT ストア連携済み（${who}${timeFormat.format(new Date(parsed.linkedAt))}）`,
+      "ok"
+    );
+  } else {
+    riotLinkState.textContent = "";
+    riotLinkState.classList.remove("ok", "ng");
+  }
+}
+
+async function refreshRiotLinkState() {
+  try {
+    const stored = await chrome.storage.local.get([RIOT_LINK_RECORD_KEY]);
+    renderRiotLinkState(stored[RIOT_LINK_RECORD_KEY]);
+  } catch {
+    renderRiotLinkState(null);
+  }
+}
+
+refreshRiotLinkState();
 
 // ---------------------------------------------------------------
 // Current status (link summary). When the pairing exchange issued
