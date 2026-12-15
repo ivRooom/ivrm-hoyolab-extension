@@ -62,6 +62,11 @@ import {
   formatRiotSealPayload,
 } from "./lib/riot-store.mjs";
 import {
+  GACHA_IMPORT_GAME_IDS,
+  GACHA_IMPORT_MESSAGE_TYPE,
+  describeGachaImportResult,
+} from "./lib/gacha-import.mjs";
+import {
   RIOT_LINK_PAGE_URL,
   RIOT_LINK_RECORD_KEY,
   RIOT_PAIRING_EXCHANGE_URL,
@@ -205,6 +210,33 @@ async function refreshSessionStatus() {
 autoLinkButton.addEventListener("click", () => {
   void chrome.tabs.create({ url: AUTO_LINK_PAGE_URL });
 });
+
+// Gacha history import (#57): the background issues the authkey
+// from the live session and opens the portal's gacha panel with
+// it; this popup only sends the request and reports the outcome.
+// The key never passes through the popup.
+const gachaImportResult = document.getElementById("gacha-import-result");
+for (const gameId of GACHA_IMPORT_GAME_IDS) {
+  const button = document.getElementById(`gacha-import-${gameId}`);
+  if (!button) continue;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    setStatus(gachaImportResult, "ポータルを開いています…", null);
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: GACHA_IMPORT_MESSAGE_TYPE,
+        gameId,
+      });
+      const view = describeGachaImportResult(response ?? { ok: false });
+      setStatus(gachaImportResult, view.text, view.kind);
+    } catch {
+      const view = describeGachaImportResult({ ok: false });
+      setStatus(gachaImportResult, view.text, view.kind);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 
 // Collapsible sections (#26): one shared wiring for the quiet
 // rows that open a box (the pairing-code entry, the receipt
