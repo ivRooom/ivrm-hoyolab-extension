@@ -489,11 +489,12 @@ void initRiotSeal();
 // extension's content script, and the background runs the
 // exchange — this popup only has to open the page. The result is
 // visible here on the next open (link state + execution log).
-// The code entry below is the fallback for the same token: the
-// member pastes the code the page shows, and this popup runs the
-// exchange itself, reading the Riot cookies at press time. The
-// plaintext cookie string is never shown, stored, or logged in
-// either flow.
+// Since the one-button pass (ivrm-web #2931 / S10-16) the code
+// entry lives in the developer section as a developer-only
+// fallback for the same token: the popup runs the exchange
+// itself, reading the Riot cookies at press time. The plaintext
+// cookie string is never shown, stored, or logged in either
+// flow.
 
 const riotLinkOpen = document.getElementById("riot-link-open");
 const riotLinkState = document.getElementById("riot-link-state");

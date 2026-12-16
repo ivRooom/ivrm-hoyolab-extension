@@ -155,32 +155,9 @@
             ポータルで連携する
           </button>
           <p class="btn-note">
-            ポータルの VALORANT ページを開き、「このブラウザの拡張機能で連携する」を押すと、この拡張が Riot の Cookie を読み取って自動で連携します。平文の Cookie は表示も保存もされません
+            ポータルの VALORANT ページで「VALORANT ストアと連携する」を押すと、この拡張が自動で連携します。平文の Cookie は表示も保存もされません
           </p>
           <p id="riot-link-state" class="status"></p>
-          <button
-            id="riot-code-toggle"
-            type="button"
-            class="fallback"
-            aria-expanded="false"
-            aria-controls="riot-code-box"
-          >
-            <span>ペアリングコードで連携</span><span class="chev">›</span>
-          </button>
-          <div id="riot-code-box" hidden>
-            <p class="hint">
-              ポータルの VALORANT ページで発行したペアリングコードを貼ってください。コードは10分で期限切れになります。
-            </p>
-            <textarea
-              id="riot-pairing-token"
-              rows="3"
-              spellcheck="false"
-              placeholder="ペアリングコードを貼り付け"
-            ></textarea>
-            <button id="riot-link-button" type="button" class="btn-secondary">
-              ペアリングコードで連携する
-            </button>
-          </div>
           <p id="riot-link-result" class="status" role="status"></p>
         </section>
 
@@ -209,6 +186,30 @@
             aria-label="暗号化済みの連携データ"
           ></textarea>
           <p id="riot-seal-status" class="status" role="status"></p>
+          <button
+            id="riot-code-toggle"
+            type="button"
+            class="fallback"
+            aria-expanded="false"
+            aria-controls="riot-code-box"
+          >
+            <span>ペアリングコードで連携（開発者向け）</span
+            ><span class="chev">›</span>
+          </button>
+          <div id="riot-code-box" hidden>
+            <p class="hint">
+              開発者向け: ポータル側で発行したペアリングコードを貼ってください。コードは10分で期限切れになります。
+            </p>
+            <textarea
+              id="riot-pairing-token"
+              rows="3"
+              spellcheck="false"
+              placeholder="ペアリングコードを貼り付け"
+            ></textarea>
+            <button id="riot-link-button" type="button" class="btn-secondary">
+              ペアリングコードで連携する
+            </button>
+          </div>
         </section>
 
         <section>
