@@ -284,47 +284,42 @@ test("log entry: success and failure in the popup log's shape", () => {
   });
 });
 
-// One-button popup layout (ivrm-web #2931 / S10-16): the VALORANT
-// section shows only the state line and the button that opens the
-// portal; the pairing-code entry is not part of the standard flow
-// and lives in the developer section's fold, with its popup-side
-// exchange wiring intact.
-test("popup: the VALORANT section is one button, code entry sits in the developer fold", async () => {
+// One-button popup layout (ivrm-web #2931 / S10-16; developer
+// section removed in #64): the VALORANT section shows only the
+// state line and the button that opens the portal. The developer
+// section (sealed-cookie export and the manual pairing-code
+// entry) is gone entirely — the one-button flow is the only link
+// path the popup offers, and the background still runs the
+// exchange for the token the portal page hands over.
+test("popup: the VALORANT section is one button and no developer section remains", async () => {
   const html = await readFile(
     new URL("../src/popup.html", import.meta.url),
     "utf8"
   );
   const mainLabel = html.indexOf(">VALORANT ストア連携</div>");
-  const devLabel = html.indexOf(">VALORANT ストア連携（開発用）</div>");
   assert.ok(mainLabel >= 0);
-  assert.ok(devLabel > mainLabel);
+  assert.ok(!html.includes("VALORANT ストア連携（開発用）"));
+  assert.ok(!html.includes("riot-seal-button"));
+  assert.ok(!html.includes("riot-pairing-token"));
+  assert.ok(!html.includes("riot-code-toggle"));
+  assert.ok(!html.includes("riot-link-button"));
 
-  // The standard section has the portal button and the state
-  // line, and no code entry.
-  const mainSection = html.slice(mainLabel, devLabel);
+  const mainSection = html.slice(
+    mainLabel,
+    html.indexOf("</section>", mainLabel)
+  );
   assert.ok(mainSection.includes('id="riot-link-open"'));
   assert.ok(mainSection.includes("ポータルで連携する"));
   assert.ok(mainSection.includes('id="riot-link-state"'));
-  assert.ok(!mainSection.includes("riot-pairing-token"));
-  assert.ok(!mainSection.includes("riot-code-toggle"));
 
-  // The code entry fold exists once, after the developer label.
-  const codeToggle = html.indexOf('id="riot-code-toggle"');
-  assert.ok(codeToggle > devLabel);
-  assert.ok(html.includes("ペアリングコードで連携（開発者向け）"));
-  const codeBox = html.slice(codeToggle);
-  assert.ok(codeBox.includes('id="riot-pairing-token"'));
-  assert.ok(codeBox.includes('id="riot-link-button"'));
-
-  // The popup script still wires the moved fold and its exchange.
   const popup = await readFile(
     new URL("../src/popup.js", import.meta.url),
     "utf8"
   );
-  assert.ok(popup.includes('getElementById("riot-code-toggle")'));
-  assert.ok(popup.includes('getElementById("riot-pairing-token")'));
-  assert.ok(popup.includes('getElementById("riot-link-button")'));
   assert.ok(popup.includes('getElementById("riot-link-open")'));
+  assert.ok(!popup.includes("riot-pairing-token"));
+  assert.ok(!popup.includes("riot-seal"));
+  assert.ok(!popup.includes("RIOT_PAIRING_EXCHANGE_URL"));
 });
 
 // The content script cannot import this module, so its inline

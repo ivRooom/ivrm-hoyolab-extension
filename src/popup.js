@@ -61,12 +61,6 @@ import {
   normalizeAuthState,
 } from "./lib/session-resilience.mjs";
 import {
-  RIOT_AUTH_COOKIE_URL,
-  buildRiotCookieString,
-  describeRiotSealOutcome,
-  formatRiotSealPayload,
-} from "./lib/riot-store.mjs";
-import {
   GACHA_IMPORT_GAME_IDS,
   GACHA_IMPORT_MESSAGE_TYPE,
   describeGachaImportResult,
@@ -74,9 +68,6 @@ import {
 import {
   RIOT_LINK_PAGE_URL,
   RIOT_LINK_RECORD_KEY,
-  RIOT_PAIRING_EXCHANGE_URL,
-  describeRiotExchangeResult,
-  extractRiotId,
   parseRiotLinkRecord,
 } from "./lib/riot-link.mjs";
 
@@ -390,103 +381,6 @@ async function refreshLinkState() {
 
 refreshSessionStatus();
 refreshLinkState();
-
-// ---------------------------------------------------------------
-// VALORANT store link (development build only, ivrm-web #2466).
-// Reads the Riot auth cookies of this browser profile, seals the
-// serialized string with the developer's public key (libsodium
-// sealed box, vendored under lib/vendor and loaded by popup.html
-// as window.sodium), and puts only the ciphertext on the
-// clipboard / into the output box for the member to paste into
-// the chat. The plaintext cookie string is never shown, stored,
-// logged, or sent anywhere.
-//
-// The public key comes from ./riot-seal-config.js, which is
-// gitignored and exists only in the packaged development build
-// (see riot-seal-config.example.js). Without it the button stays
-// disabled and the section explains why.
-
-const riotSealButton = document.getElementById("riot-seal-button");
-const riotSealOutput = document.getElementById("riot-seal-output");
-const riotSealStatus = document.getElementById("riot-seal-status");
-let riotSealPublicKey = null;
-
-async function initRiotSeal() {
-  try {
-    const config = await import("./riot-seal-config.js");
-    const key = config.RIOT_SEAL_PUBLIC_KEY;
-    if (typeof key === "string" && key.trim() !== "") {
-      riotSealPublicKey = key.trim();
-    }
-  } catch {
-    riotSealPublicKey = null;
-  }
-  if (!riotSealPublicKey) {
-    riotSealButton.disabled = true;
-    const described = describeRiotSealOutcome("not-configured");
-    setStatus(riotSealStatus, described.message, "ng");
-  }
-}
-
-riotSealButton.addEventListener("click", async () => {
-  if (!riotSealPublicKey) {
-    const described = describeRiotSealOutcome("not-configured");
-    setStatus(riotSealStatus, described.message, "ng");
-    return;
-  }
-  riotSealButton.disabled = true;
-  setStatus(riotSealStatus, "暗号化しています…", null);
-  try {
-    const cookies = await chrome.cookies.getAll({
-      url: RIOT_AUTH_COOKIE_URL,
-    });
-    const cookieString = buildRiotCookieString(cookies);
-    if (!cookieString) {
-      const described = describeRiotSealOutcome("no-session");
-      setStatus(riotSealStatus, described.message, "ng");
-      return;
-    }
-    const sodium = window.sodium;
-    await sodium.ready;
-    const publicKey = sodium.from_base64(
-      riotSealPublicKey,
-      sodium.base64_variants.URLSAFE_NO_PADDING
-    );
-    const sealed = sodium.crypto_box_seal(
-      sodium.from_string(cookieString),
-      publicKey
-    );
-    const payload = formatRiotSealPayload(
-      sodium.to_base64(sealed, sodium.base64_variants.URLSAFE_NO_PADDING)
-    );
-    riotSealOutput.value = payload;
-    riotSealOutput.hidden = false;
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(payload);
-      copied = true;
-    } catch {
-      copied = false;
-    }
-    const described = describeRiotSealOutcome(
-      copied ? "sealed-copied" : "sealed-manual"
-    );
-    setStatus(riotSealStatus, described.message, "ok");
-  } catch (error) {
-    // Keep the failure diagnosable: the generic status line alone
-    // hid a broken libsodium load (v0.4.13) behind the same wording
-    // as a transient error. The error object never carries cookie
-    // values, so it is safe to log in full.
-    console.error("riot-seal: failed to seal the Riot cookies", error);
-    const described = describeRiotSealOutcome("failed");
-    setStatus(riotSealStatus, described.message, "ng");
-  } finally {
-    riotSealButton.disabled = false;
-  }
-});
-
-void initRiotSeal();
-
 // ---------------------------------------------------------------
 // VALORANT store auto-link (ivrm-web #2841 / S10-8). The primary
 // button opens the portal's VALORANT page; the member confirms
@@ -494,92 +388,19 @@ void initRiotSeal();
 // extension's content script, and the background runs the
 // exchange — this popup only has to open the page. The result is
 // visible here on the next open (link state + execution log).
-// Since the one-button pass (ivrm-web #2931 / S10-16) the code
-// entry lives in the developer section as a developer-only
-// fallback for the same token: the popup runs the exchange
-// itself, reading the Riot cookies at press time. The plaintext
-// cookie string is never shown, stored, or logged in either
-// flow.
+// The developer section that used to sit below this one (the
+// sealed-cookie export and the manual code entry, both
+// development-only) was removed in #64: the one-button flow
+// above is the only link path the popup offers.
 
 const riotLinkOpen = document.getElementById("riot-link-open");
 const riotLinkState = document.getElementById("riot-link-state");
 const riotLinkResult = document.getElementById("riot-link-result");
-const riotTokenInput = document.getElementById("riot-pairing-token");
-const riotLinkButton = document.getElementById("riot-link-button");
 
 riotLinkOpen.addEventListener("click", () => {
   void chrome.tabs.create({ url: RIOT_LINK_PAGE_URL });
 });
 
-const riotCodeToggle = document.getElementById("riot-code-toggle");
-const riotCodeBox = document.getElementById("riot-code-box");
-wireCollapsible(riotCodeToggle, riotCodeBox);
-
-async function readRiotCookieString() {
-  const cookies = await chrome.cookies.getAll({
-    url: RIOT_AUTH_COOKIE_URL,
-  });
-  return buildRiotCookieString(cookies);
-}
-
-riotLinkButton.addEventListener("click", async () => {
-  const pairingToken = riotTokenInput.value.trim();
-  if (!isPairingTokenShape(pairingToken)) {
-    setStatus(
-      riotLinkResult,
-      "ペアリングコードの形が違います。ポータルで発行したコードをそのまま貼ってください。",
-      "ng"
-    );
-    return;
-  }
-  riotLinkButton.disabled = true;
-  setStatus(riotLinkResult, "連携しています…", null);
-  try {
-    const cookie = await readRiotCookieString();
-    if (!cookie) {
-      setStatus(
-        riotLinkResult,
-        "Riot のログイン（ssid）が検出できません。Riot にログインしてからお試しください。",
-        "ng"
-      );
-      return;
-    }
-    const response = await fetch(RIOT_PAIRING_EXCHANGE_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pairingToken, cookie }),
-    });
-    let body = null;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    const described = describeRiotExchangeResult(response.status, body);
-    setStatus(riotLinkResult, described.message, described.ok ? "ok" : "ng");
-    if (described.ok) {
-      riotTokenInput.value = "";
-      const record = {
-        linkedAt: Date.now(),
-        riotId: extractRiotId(response.status, body),
-      };
-      try {
-        await chrome.storage.local.set({ [RIOT_LINK_RECORD_KEY]: record });
-      } catch {
-        // Non-fatal: the link itself already succeeded.
-      }
-      renderRiotLinkState(record);
-    }
-  } catch {
-    setStatus(
-      riotLinkResult,
-      "通信できませんでした。ネットワークを確認してもう一度お試しください。",
-      "ng"
-    );
-  } finally {
-    riotLinkButton.disabled = false;
-  }
-});
 
 // Shows when this browser last linked the store, and which Riot
 // ID it bound. Uses the shared JST formatter declared with the
