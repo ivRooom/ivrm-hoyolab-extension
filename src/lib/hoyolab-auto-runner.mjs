@@ -13,14 +13,19 @@
 //     Whether a usable HoYoLAB session exists in this browser
 //     profile. Only the presence is checked; no value is read here.
 //   deps.loadData() -> Promise<{settings, records, state, log,
-//     authState}>
+//     authState, route}>
+//     `route` is the cached automation-route state
+//     (lib/automation-route): which side runs the member's
+//     automation, as last reported by the portal.
 //   deps.saveData(patch) -> Promise<void>
 //     Persists any of {records, state, log, authState} that changed.
 //
 // Safety rules baked in here:
-// - Nothing runs while the master switch is off, while a risk
-//   control stop is latched (until a manual run clears it), or
-//   without a HoYoLAB session.
+// - Nothing runs while the portal holds the automation route
+//   (the member chose server-side execution in the portal;
+//   extension #63), while the master switch is off, while a
+//   risk control stop is latched (until a manual run clears
+//   it), or without a HoYoLAB session.
 // - A risk-control answer anywhere stops the whole run at once.
 // - Redemption attempts for one game are spaced by REDEEM_GAP_MS.
 // - Records are saved after every attempt, so a service-worker
@@ -60,6 +65,7 @@ import {
   normalizeRetryState,
   shouldAttemptRetry,
 } from "./session-resilience.mjs";
+import { isServerRoute } from "./automation-route.mjs";
 
 function emptyState() {
   return {
@@ -82,6 +88,7 @@ export function createAutoRunner(deps) {
       state: { ...emptyState(), ...(data.state ?? {}) },
       log: Array.isArray(data.log) ? data.log : [],
       authState: data.authState,
+      route: data.route ?? null,
     };
   }
 
@@ -108,11 +115,19 @@ export function createAutoRunner(deps) {
   }
 
   // Shared gate for both cycles. Returns a stop reason or null.
+  // The route check comes first (extension #63): while the
+  // portal holds the automation route, neither cycle runs —
+  // not even a manual one — because the server-side batches
+  // are already claiming for this member, and running here
+  // too is exactly the double execution the route exists to
+  // prevent. The member's own switches are never rewritten;
+  // the stand-down lasts only while the portal says so.
   // The "disabled" check is per cycle (#52): the check-in cycle
   // answers to settings.enabled, the code cycle to
   // settings.codesEnabled, so gameIds carries the calling cycle's
   // resolved list.
   async function gate(data, { force, gameIds }) {
+    if (isServerRoute(data.route)) return "server_route";
     if (gameIds.length === 0) return "disabled";
     if (data.state.riskControl && !force) return "risk_control";
     if (force && data.state.riskControl) {
@@ -600,3 +615,4 @@ export function createAutoRunner(deps) {
 
   return { runCheckinCycle, runCodeCycle };
 }
+

@@ -19,6 +19,11 @@ import {
   parseLinkSummaryCache,
 } from "./lib/hoyolab-link.mjs";
 import {
+  AUTOMATION_ROUTE_STORAGE_KEY,
+  isServerRoute,
+  parseAutomationRouteState,
+} from "./lib/automation-route.mjs";
+import {
   STATUS_ROW_LABELS,
   STATUS_VISIBILITY_GAMES,
   STATUS_VISIBILITY_KEY,
@@ -910,6 +915,7 @@ refreshLinkSummary();
 
 const autoEnabled = document.getElementById("auto-enabled");
 const autoCodesEnabled = document.getElementById("auto-codes-enabled");
+const autoRouteNote = document.getElementById("auto-route-note");
 const autoStatus = document.getElementById("auto-status");
 const autoCounts = document.getElementById("auto-counts");
 const autoLog = document.getElementById("auto-log");
@@ -941,9 +947,13 @@ async function readAutoData() {
     GAME_SETTINGS_KEY,
     SKPORT_STATE_KEY,
     AUTH_STATE_KEY,
+    AUTOMATION_ROUTE_STORAGE_KEY,
   ]);
   const rawSettings = stored[AUTO_STORAGE_KEYS.settings];
   return {
+    automationRoute: parseAutomationRouteState(
+      stored[AUTOMATION_ROUTE_STORAGE_KEY]
+    ),
     settings: normalizeAutoSettings(rawSettings),
     gameSettings: migrateGameSettings({
       gameSettings: stored[GAME_SETTINGS_KEY],
@@ -1035,6 +1045,7 @@ function renderGameSettings(data) {
     autoInput.dataset.switch = "automation";
     autoInput.checked = data.gameSettings.automation[id];
     autoInput.disabled =
+      isServerRoute(data.automationRoute) ||
       (!data.settings.enabled && !data.settings.codesEnabled) ||
       !data.gameSettings.display[id];
     const autoSwitch = document.createElement("span");
@@ -1168,14 +1179,29 @@ function renderAuthBanner(data) {
 
 function renderAuto(data) {
   renderAuthBanner(data);
+  // While the portal holds the automation route (#63), the
+  // HoYoLAB automation stands down: say so, and disable the
+  // master switches. The stored switch values are NOT
+  // rewritten — they are the member's own settings, and they
+  // apply again unchanged when the route switches back.
+  const serverRoute = isServerRoute(data.automationRoute);
+  autoRouteNote.hidden = !serverRoute;
   autoEnabled.checked = data.settings.enabled;
   autoCodesEnabled.checked = data.settings.codesEnabled;
+  autoEnabled.disabled = serverRoute;
+  autoCodesEnabled.disabled = serverRoute;
   renderGameSettings(data);
   renderGameStatus(data);
   renderHistory(data);
 
   const riskControl = data.state.riskControl || data.skportState.riskControl;
-  if (!data.settings.enabled && !data.settings.codesEnabled) {
+  if (serverRoute) {
+    setStatus(
+      autoStatus,
+      "ポータル（サーバー）で自動受け取り中です。この拡張機能の自動受け取りは止まっています。",
+      null
+    );
+  } else if (!data.settings.enabled && !data.settings.codesEnabled) {
     setStatus(autoStatus, "オフになっています。", null);
   } else if (riskControl) {
     setStatus(
@@ -1440,3 +1466,4 @@ autoRunNow.addEventListener("click", async () => {
 });
 
 refreshAuto();
+
