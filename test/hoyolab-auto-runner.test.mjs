@@ -25,6 +25,7 @@ function makeHarness(options = {}) {
     records: options.records ?? {},
     state: options.state ?? {},
     log: [],
+    route: options.route ?? null,
   };
   const calls = { fetch: [], sleep: [], requests: [] };
   const codesByGame = options.codesByGame ?? { genshin: [], hkrpg: [], nap: [], hyg: [] };
@@ -151,6 +152,43 @@ test("nothing runs while the master switch is off", async () => {
   assert.equal(codes.ran, false);
   assert.equal(codes.stopReason, "disabled");
   assert.equal(calls.fetch.length, 0);
+});
+
+test("nothing runs while the portal holds the automation route (#63)", async () => {
+  const { runner, calls, data } = makeHarness({
+    route: { route: "server", fetchedAt: NOW.getTime() },
+    codesByGame: { genshin: ["CODE1"], hkrpg: [], nap: [], hyg: [] },
+  });
+  const checkin = await runner.runCheckinCycle();
+  const codes = await runner.runCodeCycle();
+  assert.equal(checkin.ran, false);
+  assert.equal(checkin.stopReason, "server_route");
+  assert.equal(codes.ran, false);
+  assert.equal(codes.stopReason, "server_route");
+  assert.equal(calls.fetch.length, 0);
+  // The member's own switches are never rewritten by the
+  // stand-down: they apply again unchanged when the route
+  // switches back.
+  assert.equal(data.settings.enabled, true);
+});
+
+test("a manual run does not override the server route (#63)", async () => {
+  const { runner, calls } = makeHarness({
+    route: { route: "server", fetchedAt: NOW.getTime() },
+  });
+  const checkin = await runner.runCheckinCycle({ force: true });
+  const codes = await runner.runCodeCycle({ force: true });
+  assert.equal(checkin.stopReason, "server_route");
+  assert.equal(codes.stopReason, "server_route");
+  assert.equal(calls.fetch.length, 0);
+});
+
+test("the extension route and a missing route state run as before (#63)", async () => {
+  for (const route of [{ route: "extension", fetchedAt: NOW.getTime() }, null]) {
+    const { runner } = makeHarness({ route });
+    const checkin = await runner.runCheckinCycle();
+    assert.equal(checkin.ran, true);
+  }
 });
 
 test("the split switches gate the two cycles independently (#52)", async () => {

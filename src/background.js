@@ -90,6 +90,12 @@ import {
   buildLinkSummaryCache,
   fetchLinkSummary,
 } from "./lib/hoyolab-link.mjs";
+import {
+  AUTOMATION_ROUTE_STORAGE_KEY,
+  buildAutomationRouteState,
+  fetchAutomationRoute,
+  parseAutomationRouteState,
+} from "./lib/automation-route.mjs";
 
 const CHECKIN_ALARM = "ivrm-auto-checkin";
 const CODES_ALARM = "ivrm-auto-codes";
@@ -110,6 +116,7 @@ async function loadData() {
     AUTO_STORAGE_KEYS.log,
     GAME_SETTINGS_KEY,
     AUTH_STATE_KEY,
+    AUTOMATION_ROUTE_STORAGE_KEY,
   ]);
   return {
     settings: stored[AUTO_STORAGE_KEYS.settings],
@@ -118,6 +125,7 @@ async function loadData() {
     log: stored[AUTO_STORAGE_KEYS.log],
     gameSettings: stored[GAME_SETTINGS_KEY],
     authState: stored[AUTH_STATE_KEY],
+    route: parseAutomationRouteState(stored[AUTOMATION_ROUTE_STORAGE_KEY]),
   };
 }
 
@@ -475,6 +483,46 @@ async function refreshLinkSummaryCache() {
   }
 }
 
+// Automation route refresh (extension #63): which side runs
+// the member's HoYoLAB automation, as the portal last
+// reported it. Refreshed on the summary alarm's cadence and
+// immediately before every HoYoLAB cycle, so a route switch
+// in the portal takes effect at the next cycle at the
+// latest — and a cycle never starts on a route answer older
+// than the attempt to refresh it. Only members with a link
+// token take part; without one there is no portal link and
+// the extension simply follows its own settings (any stale
+// route state is dropped). A 401 drops the cached route for
+// the same reason the summary cache drops: the token was
+// revoked. A failed fetch keeps the previous state.
+async function refreshAutomationRoute() {
+  try {
+    const stored = await chrome.storage.local.get([LINK_TOKEN_STORAGE_KEY]);
+    const token = stored[LINK_TOKEN_STORAGE_KEY];
+    if (typeof token !== "string" || token === "") {
+      await chrome.storage.local.remove(AUTOMATION_ROUTE_STORAGE_KEY);
+      return;
+    }
+    const result = await fetchAutomationRoute(
+      (url, init) => fetch(url, init),
+      token
+    );
+    if (result.kind === "ok") {
+      const state = buildAutomationRouteState(result, Date.now());
+      if (state) {
+        await chrome.storage.local.set({
+          [AUTOMATION_ROUTE_STORAGE_KEY]: state,
+        });
+      }
+    } else if (result.kind === "unauthorized") {
+      await chrome.storage.local.remove(AUTOMATION_ROUTE_STORAGE_KEY);
+    }
+  } catch {
+    // Best-effort: the runner gates on the last known state,
+    // and the next cycle retries the refresh.
+  }
+}
+
 // One cycle at a time: an alarm firing during a manual run (or the
 // startup catch-up overlapping an alarm) must not double-attempt.
 let running = false;
@@ -504,6 +552,7 @@ chrome.runtime.onStartup.addListener(() => {
   // HoYoLAB day in UTC+8, the Skport day from the 04:00 UTC+8
   // reset) makes this a no-op when there is nothing to claim.
   void runGuarded(async () => {
+    await refreshAutomationRoute();
     await runner.runCheckinCycle();
     await skportRunner.runEndfieldCheckinCycle();
   });
@@ -511,9 +560,15 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === CHECKIN_ALARM) {
-    void runGuarded(() => runner.runCheckinCycle());
+    void runGuarded(async () => {
+      await refreshAutomationRoute();
+      return runner.runCheckinCycle();
+    });
   } else if (alarm.name === CODES_ALARM) {
-    void runGuarded(() => runner.runCodeCycle());
+    void runGuarded(async () => {
+      await refreshAutomationRoute();
+      return runner.runCodeCycle();
+    });
   } else if (alarm.name === ENDFIELD_ALARM) {
     void runGuarded(() => skportRunner.runEndfieldCheckinCycle());
   } else if (alarm.name === RETRY_ALARM) {
@@ -521,11 +576,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     // runner spends from its own daily retry budget and stops
     // once today's check-in has landed.
     void runGuarded(async () => {
+      await refreshAutomationRoute();
       await runner.runCheckinCycle({ retry: true });
       await skportRunner.runEndfieldCheckinCycle({ retry: true });
     });
   } else if (alarm.name === SUMMARY_ALARM) {
     void refreshLinkSummaryCache();
+    void refreshAutomationRoute();
   }
 });
 
@@ -753,6 +810,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === "auto:runNow") {
     runGuarded(async () => {
+      await refreshAutomationRoute();
       const checkin = await runner.runCheckinCycle({ force: true });
       const codes = await runner.runCodeCycle({ force: true });
       const endfield = await skportRunner.runEndfieldCheckinCycle({
@@ -784,3 +842,4 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   return false;
 });
+
