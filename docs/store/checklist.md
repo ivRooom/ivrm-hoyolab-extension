@@ -5,7 +5,7 @@
 ## この PR で用意済み（ヘルタ側）
 
 - [x] ストア版ビルドスクリプト `scripts/build-store-edition.mjs`（`npm run build:store`）
-  - ホスト権限は `api.ivrm.jp` のみ、`cookies` / `alarms` 権限なし、自動化モジュールを含まないことをビルド時に自動検証
+  - ホスト権限は `api.ivrm.jp` のみ、`cookies` / `alarms` / `notifications` 権限なし、自動化モジュール（Skport・自動連携・ログイン状態の報告を含む）を含まないことをビルド時に自動検証
   - 公式アプリアイコンを含まず、ゲーム表示はテキストマーカー
   - パッケージの version は拡張の `manifest.json` から取る（`package.json` の version は実版数と同期していないため）
 - [x] ストア版ポップアップ（連携トークン保存＋ステータス表示、読み取り専用）

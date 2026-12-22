@@ -8,13 +8,19 @@
 //   * It shows the member's game status (resin / trailblaze power)
 //     that the ivRooom portal already fetched — read-only display.
 //   * It never touches HoYoverse: no hoyolab.com / hoyoverse.com
-//     host permissions, no `cookies` permission, no `alarms`, and
-//     none of the automation modules (check-in / gift-code
-//     redemption) are copied into the package. The automation
-//     features stay in the self-installed edition only.
+//     host permissions, no `cookies` permission, no `alarms`, no
+//     `notifications`, and none of the automation modules
+//     (check-in / gift-code redemption / Skport), the auto-link
+//     content script, or the login-state reporting are copied
+//     into the package. Those features stay in the
+//     self-installed edition only.
 //   * Its only network destination is the portal API
 //     (api.ivrm.jp), authorized by the read-only link token the
 //     member pastes in (see ivrm-web #1675 / extension issue #3).
+//     The pairing-code exchange is NOT part of the store
+//     edition: it posts the member's HoYoLAB session cookie to
+//     the portal (a credential write) and needs the `cookies`
+//     permission, so the store edition is paste-in only.
 //   * Game icons in the store build are text markers, not the
 //     official app artwork used by the self-installed edition.
 //
@@ -57,12 +63,48 @@ export const FORBIDDEN_PATTERNS = [
   "hoyo-codes",
   "chrome.cookies",
   "chrome.alarms",
+  "chrome.notifications",
   '"cookies"',
   '"alarms"',
+  '"notifications"',
   "hoyolab-auto",
   "AUTO_STORAGE_KEYS",
   "x-rpc-",
   "act_id",
+  // Skport (Endfield) automation and its OAuth host.
+  "skport",
+  "gryphline.com",
+  // The credential side of pairing: cookie selection helpers and
+  // the exchange endpoint the store edition must never call.
+  "hoyolab-cookie",
+  "PAIRING_EXCHANGE",
+  // Auto-link bridge (content script + CustomEvent hand-off).
+  "auto-link",
+  "ivrm-hoyolab-pairing-token",
+  // Login-state reporting to the portal (#1684) and the
+  // session-resilience retry machinery.
+  "auth-report",
+  "auth-state",
+  "session-resilience",
+  "game-settings",
+];
+
+// Path fragments that must never appear in the store package's
+// file list: the official game artwork, the background service
+// worker, and every excluded module, whatever its contents say.
+// (The linked status module legitimately mentions icon file
+// names as data, so artwork is policed here, by file, not by
+// string.)
+export const FORBIDDEN_FILE_FRAGMENTS = [
+  "icon-",
+  "background",
+  "auto-link",
+  "skport",
+  "hoyolab-auto",
+  "hoyolab-cookie",
+  "game-settings",
+  "session-resilience",
+  "auth-report",
 ];
 
 const TEXT_EXTENSIONS = new Set([".json", ".html", ".js", ".mjs", ".css", ".txt", ".md"]);
@@ -155,6 +197,9 @@ export async function verifyStorePackage(out) {
   if ("background" in manifest) {
     problems.push("manifest must not declare a background service worker");
   }
+  if ("content_scripts" in manifest) {
+    problems.push("manifest must not declare content scripts");
+  }
   const popupPath = path.join(out, manifest.action?.default_popup ?? "");
   if (!(await exists(popupPath))) {
     problems.push(`popup file missing: ${manifest.action?.default_popup}`);
@@ -173,6 +218,11 @@ export async function verifyStorePackage(out) {
   }
   const files = await listFiles(out);
   for (const rel of files) {
+    for (const fragment of FORBIDDEN_FILE_FRAGMENTS) {
+      if (rel.includes(fragment)) {
+        problems.push(`forbidden file "${rel}" in package (matches "${fragment}")`);
+      }
+    }
     if (!TEXT_EXTENSIONS.has(path.extname(rel))) continue;
     const content = await readFile(path.join(out, rel), "utf8");
     for (const pattern of FORBIDDEN_PATTERNS) {

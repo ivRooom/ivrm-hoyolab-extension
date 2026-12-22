@@ -137,3 +137,53 @@ test("forbidden content in a store source fails the build", async (t) => {
   assert.notEqual(run.code, 0);
   assert.match(run.stderr, /forbidden string/);
 });
+
+test("extended guards: skport / pairing-exchange content fails the build", async (t) => {
+  const root = await makeFixture(t, {
+    popupJs: 'import { exchange } from "./skport-runner.mjs";\n',
+  });
+  const out = path.join(root, "out");
+  const run = await runBuild(root, out);
+  assert.notEqual(run.code, 0);
+  assert.match(run.stderr, /forbidden string "skport"/);
+});
+
+// The real tree must always build as "linked": this is the guard
+// that keeps the store edition in a submittable state. If the
+// status module ever leaves src/lib/, or an excluded module leaks
+// into the package, this test fails before a bad zip can be made.
+test("real tree: linked build with the exact submittable file set", async (t) => {
+  const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+  const out = await mkdtemp(path.join(os.tmpdir(), "store-edition-real-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const run = await runBuild(repoRoot, out);
+  assert.equal(run.code, 0, run.stderr);
+
+  const info = JSON.parse(await readFile(path.join(out, "BUILD-INFO.json"), "utf8"));
+  assert.equal(info.statusModule, "linked");
+
+  const manifest = JSON.parse(await readFile(path.join(out, "manifest.json"), "utf8"));
+  assert.deepEqual(manifest.permissions, ["storage"]);
+  assert.deepEqual(manifest.host_permissions, ["https://api.ivrm.jp/*"]);
+  assert.equal("background" in manifest, false);
+  assert.equal("content_scripts" in manifest, false);
+
+  const files = await listAll(out);
+  assert.deepEqual(files, [
+    "BUILD-INFO.json",
+    "manifest.json",
+    "src/header-banner.webp",
+    "src/lib/hoyolab-link.mjs",
+    "src/mascot.webp",
+    "src/store/popup.css",
+    "src/store/popup.html",
+    "src/store/popup.js",
+  ]);
+
+  const copied = await readFile(path.join(out, "src", "lib", "hoyolab-link.mjs"), "utf8");
+  const source = await readFile(
+    path.join(repoRoot, "src", "lib", "hoyolab-link.mjs"),
+    "utf8"
+  );
+  assert.equal(copied, source);
+});
