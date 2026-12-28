@@ -85,6 +85,11 @@ import {
   syncAuthReports,
 } from "./lib/auth-report.mjs";
 import {
+  HISTORY_SYNC_ACK_KEY,
+  restoreHistory,
+  syncHistory,
+} from "./lib/history-sync.mjs";
+import {
   LINK_SUMMARY_CACHE_KEY,
   LINK_SUMMARY_REFRESH_MINUTES,
   buildLinkSummaryCache,
@@ -353,6 +358,8 @@ async function syncAuthSurface() {
   // Mirror any login-state transition to the portal (#1684 S2);
   // independent of the surface above and fail-soft on its own.
   await syncAuthReportsToPortal();
+  // Back up history at the same call points, independently and fail-soft.
+  await syncHistoryToPortal();
 }
 
 chrome.notifications.onClicked.addListener((notificationId) => {
@@ -409,8 +416,74 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     // Pairing just saved a token: report the current login
     // states once as the baseline.
     void syncAuthReportsToPortal();
+    void restoreHistoryFromPortal({ force: true });
   }
 });
+
+// History backup sync (extension #46)
+
+async function syncHistoryToPortal() {
+  try {
+    const stored = await chrome.storage.local.get([
+      LINK_TOKEN_STORAGE_KEY,
+      AUTO_STORAGE_KEYS.records,
+      AUTO_STORAGE_KEYS.log,
+      HISTORY_SYNC_ACK_KEY,
+    ]);
+    const result = await syncHistory({
+      fetchFn: (url, init) => fetch(url, init),
+      token: stored[LINK_TOKEN_STORAGE_KEY],
+      records: stored[AUTO_STORAGE_KEYS.records],
+      log: stored[AUTO_STORAGE_KEYS.log],
+      ack: stored[HISTORY_SYNC_ACK_KEY],
+    });
+    const updates = {};
+    if (JSON.stringify(result.ack) !== JSON.stringify(stored[HISTORY_SYNC_ACK_KEY])) {
+      updates[HISTORY_SYNC_ACK_KEY] = result.ack;
+    }
+    if (JSON.stringify(result.records) !== JSON.stringify(stored[AUTO_STORAGE_KEYS.records])) {
+      updates[AUTO_STORAGE_KEYS.records] = result.records;
+    }
+    if (Object.keys(updates).length) await chrome.storage.local.set(updates);
+  } catch {
+    // Best-effort backup must not disturb automation.
+  }
+}
+
+async function restoreHistoryFromPortal({ force = false } = {}) {
+  try {
+    const stored = await chrome.storage.local.get([
+      LINK_TOKEN_STORAGE_KEY,
+      AUTO_STORAGE_KEYS.records,
+      AUTO_STORAGE_KEYS.log,
+    ]);
+    const token = stored[LINK_TOKEN_STORAGE_KEY];
+    if (typeof token !== "string" || token.length === 0) return;
+    const records = stored[AUTO_STORAGE_KEYS.records];
+    if (!force && records && typeof records === "object" &&
+        Object.values(records).some((game) =>
+          game && typeof game === "object" && Object.keys(game).length > 0)) {
+      return;
+    }
+    const result = await restoreHistory({
+      fetchFn: (url, init) => fetch(url, init),
+      token,
+      records,
+      log: stored[AUTO_STORAGE_KEYS.log],
+    });
+    if (!result.restored) return;
+    const updates = {};
+    if (JSON.stringify(result.records) !== JSON.stringify(records)) {
+      updates[AUTO_STORAGE_KEYS.records] = result.records;
+    }
+    if (JSON.stringify(result.log) !== JSON.stringify(stored[AUTO_STORAGE_KEYS.log])) {
+      updates[AUTO_STORAGE_KEYS.log] = result.log;
+    }
+    if (Object.keys(updates).length) await chrome.storage.local.set(updates);
+  } catch {
+    // Best-effort restore must not disturb automation.
+  }
+}
 
 // ---------------------------------------------------------------
 // scheduling
@@ -542,6 +615,7 @@ async function runGuarded(cycle) {
 chrome.runtime.onInstalled.addListener(() => {
   void ensureAlarms();
   void syncAuthSurface();
+  void restoreHistoryFromPortal();
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -552,6 +626,8 @@ chrome.runtime.onStartup.addListener(() => {
   // HoYoLAB day in UTC+8, the Skport day from the 04:00 UTC+8
   // reset) makes this a no-op when there is nothing to claim.
   void runGuarded(async () => {
+    // Restore records before catch-up cycles can redeem codes.
+    await restoreHistoryFromPortal();
     await refreshAutomationRoute();
     await runner.runCheckinCycle();
     await skportRunner.runEndfieldCheckinCycle();
